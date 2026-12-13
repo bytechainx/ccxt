@@ -1,0 +1,129 @@
+# GitLab CI — xhyperium/ccxt（DDR-048 / DDR-045 纯内网原生流水线）
+# 统一使用内网不可变 sha256 镜像与中央治理模板 governance.yml；禁止启用 GitHub Actions。
+include:
+  - project: "xhyperium/workspace"
+    ref: "914410e82f7db4c036dca3faa14bf7652e73d29b"
+    file:
+      - "/.gitlab/ci/templates/governance.yml"
+
+variables:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_BUILD_JOBS: "6"
+
+ci-selectors-and-guards:
+  stage: validate
+  image: git.xhyperium.com:5050/xhyperium/workspace/base/node@sha256:375c154c0c06aee353ac55b3d35a3021e63a1d7d720bbdcf086b3e3b96f10df7
+  tags: [ci-fast]
+  rules:
+    - if: '$GIT_GOV_MIRROR_SYNC == "true"'
+      when: never
+    - when: on_success
+  script:
+    - !reference [.credential-isolation-guard, script]
+    - test ! -d .github/workflows || ! find .github/workflows -type f | grep -q .
+    - node --test build/tests/test.pre-push.mjs build/tests/test.rust-native-tests.mjs
+    - node --experimental-strip-types --test build/tests/test.release-announcement.mjs build/tests/test.released-tags.mjs
+    - |
+      if [ -f build/tests/test.rust-feature-guard.mjs ]; then
+        node --test build/tests/test.rust-feature-guard.mjs
+      fi
+      if [ -f build/tests/test.rust-ci-scope.mjs ]; then
+        node --test build/tests/test.rust-ci-scope.mjs
+      fi
+      if [ -f build/utils/rust-feature-guard.mjs ]; then
+        node build/utils/rust-feature-guard.mjs
+      fi
+
+rust-verify:
+  stage: test
+  image: git.xhyperium.com:5050/xhyperium/workspace/rust-ci@sha256:f4eb8f3921413a0e6ed2e382d5836262f6a5a42a93e6aac04638af9bd92bd46e
+  tags: [ci-rust]
+  variables:
+    GIT_DEPTH: "2"
+  cache:
+    key: "${CI_TRUST_LEVEL}-rust-cargo-${CI_PROJECT_PATH_SLUG}"
+    paths:
+      - .cargo/registry/cache/
+  rules:
+    - if: '$GIT_GOV_MIRROR_SYNC == "true"'
+      when: never
+    - when: on_success
+  script:
+    - !reference [.credential-isolation-guard, script]
+    - !reference [.sccache-setup, script]
+    - rm -f ccxt-ci-evidence.json
+    - export CARGO_TARGET_DIR="$CI_PROJECT_DIR/rust/target"
+    - cargo fetch --manifest-path rust/Cargo.toml --locked
+    - cargo check --locked --manifest-path rust/ccxt-common/Cargo.toml
+    - cargo check --locked --manifest-path rust/ccxt-base/Cargo.toml --no-default-features
+    - cargo clippy --locked --manifest-path rust/ccxt-common/Cargo.toml -- -D warnings
+    - cargo clippy --locked --manifest-path rust/ccxt-base/Cargo.toml --no-default-features --features engine,binance,binanceusdm,binancecoinm -- -D warnings
+    - cargo clippy --locked --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features --features binance,binanceusdm,binancecoinm -- -D warnings
+    - cargo test --locked --jobs 4 --manifest-path rust/ccxt-common/Cargo.toml
+    - cargo test --locked --jobs 4 --manifest-path rust/ccxt-base/Cargo.toml --no-default-features --features engine,binance,binanceusdm,binancecoinm
+    - cargo test --locked --jobs 4 --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features --features binance,binanceusdm,binancecoinm --test binance_raw_ws
+    - |
+      if grep -Eq '^[[:space:]]*core-venues[[:space:]]*=' rust/ccxt/Cargo.toml; then
+        cargo check --locked --manifest-path rust/ccxt/Cargo.toml --no-default-features --features core-venues
+      fi
+    - !reference [.sccache-stats, script]
+    - |
+      cat > ccxt-ci-evidence.json <<EOF
+      {
+        "schema_version": "ccxt-ci-evidence/v1",
+        "candidate_sha": "${CI_COMMIT_SHA:-}",
+        "pipeline_id": ${CI_PIPELINE_ID:-0},
+        "job_id": ${CI_JOB_ID:-0},
+        "status": "PASS"
+      }
+      EOF
+  artifacts:
+    when: on_success
+    expire_in: 7 days
+    paths:
+      - ccxt-ci-evidence.json
+
+mcp-test:
+  stage: test
+  image: git.xhyperium.com:5050/xhyperium/workspace/base/node@sha256:375c154c0c06aee353ac55b3d35a3021e63a1d7d720bbdcf086b3e3b96f10df7
+  tags: [ci-github]
+  variables:
+    npm_config_cache: "$CI_PROJECT_DIR/mcp/.npm"
+  cache:
+    key: "${CI_TRUST_LEVEL}-mcp-npm-${CI_PROJECT_PATH_SLUG}"
+    paths:
+      - mcp/.npm/
+  rules:
+    - if: '$GIT_GOV_MIRROR_SYNC == "true"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - changes:
+        - "mcp/**/*"
+        - ".gitlab-ci.yml"
+  script:
+    - !reference [.credential-isolation-guard, script]
+    - cd mcp && npm ci --no-audit --no-fund && npm run build && npm test && npm pack --dry-run
+
+rust-audit:
+  stage: security
+  image: git.xhyperium.com:5050/xhyperium/workspace/rust-ci@sha256:f4eb8f3921413a0e6ed2e382d5836262f6a5a42a93e6aac04638af9bd92bd46e
+  tags: [ci-github]
+  needs: []
+  cache:
+    key: "${CI_TRUST_LEVEL}-rust-audit-${CI_PROJECT_PATH_SLUG}"
+    paths:
+      - .cargo/advisory-db/
+  rules:
+    - if: '$GIT_GOV_MIRROR_SYNC == "true"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"'
+    - changes:
+        - "rust/Cargo.lock"
+        - "rust/**/Cargo.toml"
+        - ".gitlab-ci.yml"
+  script:
+    - !reference [.credential-isolation-guard, script]
+    - export CARGO_HOME="$CI_PROJECT_DIR/.cargo"
+    - cargo audit --file rust/Cargo.lock

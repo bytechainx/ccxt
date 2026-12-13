@@ -12,7 +12,7 @@ export function needsRustNativeTests(paths) {
             'rust/Cargo.toml', 'rust/Cargo.lock',
             'build/granular-rust-build.ts', 'build/cache-remove-call.js',
             'package.json', 'package-lock.json',
-            '.github/workflows/rust.yml',
+            '.gitlab-ci.yml',
             'build/utils/rust-native-tests.mjs',
             'build/tests/test.rust-native-tests.mjs',
         ].includes(path)
