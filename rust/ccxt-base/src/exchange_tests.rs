@@ -3,34 +3,56 @@
 // while ccxt-base continues running these tests under `cargo test -p ccxt-base --features transpiled-base`.
 
 #[cfg(all(test, feature = "engine", feature = "binance"))]
+fn offline_proxy_config() -> crate::Value {
+    // Conflicting proxies reject unmocked requests before network I/O.
+    crate::Value::from_json(&serde_json::json!({
+        "httpProxy": "http://fake:8080", "httpsProxy": "http://fake:8080",
+        "enableRateLimit": false,
+    }))
+}
+
+#[cfg(all(test, feature = "engine", feature = "binance"))]
 mod response_mock_tests {
+    use super::offline_proxy_config;
     use crate::exchange::ExchangeRuntime;
     use crate::{get_value, Value};
 
     #[tokio::test]
     async fn response_mock_serves_multiple_requests_until_reset() {
-        // Conflicting proxies reject any unmocked request before network I/O.
-        let config = Value::from_json(&serde_json::json!({
-            "httpProxy": "http://fake:8080", "httpsProxy": "http://fake:8080",
-            "enableRateLimit": false,
-        }));
-        let mut exchange = crate::exchanges::binance::Binance::new(Some(config));
+        let mut exchange = crate::exchanges::binance::Binance::new(Some(offline_proxy_config()));
         let response = Value::from_json(&serde_json::json!({ "price": "100" }));
         exchange.exchange.mock_response = response.clone();
         for symbol in ["BTCUSDT", "ETHUSDT"] {
             let params = Value::from_json(&serde_json::json!({ "symbol": symbol }));
-            let result = exchange.request_typed(
-                "ticker/price", &["public".to_string()], "GET", params, Value::Int(1),
-            ).await.expect("each request must use the same mock without network access");
+            let result = exchange
+                .request_typed(
+                    "ticker/price",
+                    &["public".to_string()],
+                    "GET",
+                    params,
+                    Value::Int(1),
+                )
+                .await
+                .expect("each request must use the same mock without network access");
             assert_eq!(result, response);
-            assert_eq!(exchange.exchange.last_request_url, Value::Str(format!(
-                "https://api.binance.com/api/v3/ticker/price?symbol={symbol}",
-            ).into()));
+            assert_eq!(
+                exchange.exchange.last_request_url,
+                Value::Str(
+                    format!("https://api.binance.com/api/v3/ticker/price?symbol={symbol}",).into()
+                )
+            );
         }
         exchange.exchange.mock_response = Value::Null;
-        let error = exchange.request_typed(
-            "ticker/price", &["public".to_string()], "GET", Value::Null, Value::Int(1),
-        ).await.expect_err("reset must restore the normal transport path");
+        let error = exchange
+            .request_typed(
+                "ticker/price",
+                &["public".to_string()],
+                "GET",
+                Value::Null,
+                Value::Int(1),
+            )
+            .await
+            .expect_err("reset must restore the normal transport path");
         assert!(error.to_string().contains("InvalidProxySettings"));
     }
 
@@ -40,13 +62,21 @@ mod response_mock_tests {
         let response = Value::from_json(&serde_json::json!({ "price": "100" }));
         exchange.exchange.mock_response = response.clone();
         let params = Value::from_json(&serde_json::json!({ "symbol": "BTCUSDT" }));
-        let result = exchange.request_typed(
-            "ticker/price", &["public".to_string()], "GET", params, Value::Int(1),
-        ).await.expect("mock response must not require network access");
+        let result = exchange
+            .request_typed(
+                "ticker/price",
+                &["public".to_string()],
+                "GET",
+                params,
+                Value::Int(1),
+            )
+            .await
+            .expect("mock response must not require network access");
         assert_eq!(result, response);
-        assert_eq!(exchange.exchange.last_request_url, Value::Str(
-            "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT".into(),
-        ));
+        assert_eq!(
+            exchange.exchange.last_request_url,
+            Value::Str("https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT".into(),)
+        );
         assert_eq!(exchange.exchange.last_request_body, Value::Null);
     }
 
@@ -61,15 +91,28 @@ mod response_mock_tests {
         let params = Value::from_json(&serde_json::json!({
             "symbol": "BTCUSDT", "side": "BUY", "type": "MARKET", "quantity": "1",
         }));
-        let result = exchange.request_typed(
-            "order", &["private".to_string()], "POST", params, Value::Int(1),
-        ).await.expect("signed mock response must not require network access");
+        let result = exchange
+            .request_typed(
+                "order",
+                &["private".to_string()],
+                "POST",
+                params,
+                Value::Int(1),
+            )
+            .await
+            .expect("signed mock response must not require network access");
         assert_eq!(result, response);
-        assert_eq!(exchange.exchange.last_request_url, Value::Str(
-            "https://api.binance.com/api/v3/order".into(),
-        ));
-        assert_eq!(get_value(&exchange.exchange.last_request_headers,
-            &Value::Str("X-MBX-APIKEY".into())), Value::Str("fixture-key".into()));
+        assert_eq!(
+            exchange.exchange.last_request_url,
+            Value::Str("https://api.binance.com/api/v3/order".into(),)
+        );
+        assert_eq!(
+            get_value(
+                &exchange.exchange.last_request_headers,
+                &Value::Str("X-MBX-APIKEY".into())
+            ),
+            Value::Str("fixture-key".into())
+        );
         let Value::Str(body) = &exchange.exchange.last_request_body else {
             panic!("signed POST must retain its encoded body");
         };
@@ -104,7 +147,11 @@ mod rate_limit_config_tests {
         let mut cfg = crate::value::HashMap::new();
         cfg.insert("rateLimit".to_string(), Value::Int(123));
         let b = crate::exchanges::binance::Binance::new(Some(Value::Map(cfg)));
-        assert_eq!(b.exchange.rateLimit, Value::Int(123), "config rateLimit was clobbered by describe()");
+        assert_eq!(
+            b.exchange.rateLimit,
+            Value::Int(123),
+            "config rateLimit was clobbered by describe()"
+        );
     }
 
     #[tokio::test]
@@ -149,16 +196,23 @@ mod sandbox_mode_tests {
     fn binance_sandbox_swaps_api_url() {
         let mut b = crate::exchanges::binance::Binance::new(None);
         let test_url = crate::get_value(&b.exchange.urls, &Value::Str("test".into()));
-        assert!(!matches!(test_url, Value::Null), "binance describe() has no test url");
+        assert!(
+            !matches!(test_url, Value::Null),
+            "binance describe() has no test url"
+        );
         b.set_sandbox_mode(true).expect("binance has a sandbox url");
         assert_eq!(b.exchange.isSandboxModeEnabled, Value::Bool(true));
         let api_url = crate::get_value(&b.exchange.urls, &Value::Str("api".into()));
-        assert_eq!(api_url, test_url, "sandbox mode did not switch urls['api'] to urls['test']");
+        assert_eq!(
+            api_url, test_url,
+            "sandbox mode did not switch urls['api'] to urls['test']"
+        );
     }
 }
 
 #[cfg(all(test, feature = "engine", feature = "binance"))]
 mod dynamic_dispatch_tests {
+    use super::offline_proxy_config;
     use crate::exchange::CallDynamicChecked;
     use crate::exchange_generated::ExchangeBase;
     use crate::Value;
@@ -194,21 +248,35 @@ mod dynamic_dispatch_tests {
 
     #[tokio::test]
     async fn unified_method_reaches_a_dispatch_arm_not_the_null_fallthrough() {
-        let mut b = crate::exchanges::binance::Binance::new(None);
-        let snake = crate::exchange::method_name_to_snake_case(
-            &Value::Str("fetchOHLCV".into()));
+        let mut b = crate::exchanges::binance::Binance::new(Some(offline_proxy_config()));
+        let snake = crate::exchange::method_name_to_snake_case(&Value::Str("fetchOHLCV".into()));
         assert_eq!(snake, "fetch_ohlcv");
         b.exchange.internals.dynamic_dispatch_miss = None;
-        let _ = futures::FutureExt::catch_unwind(
-            std::panic::AssertUnwindSafe(b.call_dynamic(&snake, vec![])),
-        ).await;
+        let payload = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(
+            b.call_dynamic(&snake, vec![]),
+        ))
+        .await
+        .expect_err("fetchOHLCV must reach the offline proxy check");
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .expect("the dispatch panic must carry a CCXT error message");
+        assert!(
+            message.starts_with("[InvalidProxySettings] ")
+                && message.contains("you have multiple conflicting proxy settings"),
+            "unexpected dispatch error: {message}",
+        );
         assert_eq!(
             b.exchange.internals.dynamic_dispatch_miss, None,
             "`{snake}` fell through to the `_ => Null` arm — a paginated \
              re-entry would have silently returned an empty page",
         );
         // Negative control for the probe itself: a name with no arm DOES record.
-        let _ = b.call_dynamic("fetch_definitely_not_an_arm", vec![]).await;
+        assert_eq!(
+            b.call_dynamic("fetch_definitely_not_an_arm", vec![]).await,
+            Value::Null,
+        );
         assert_eq!(
             b.exchange.internals.dynamic_dispatch_miss.as_deref(),
             Some("fetch_definitely_not_an_arm"),
@@ -220,8 +288,8 @@ mod dynamic_dispatch_tests {
     async fn implicit_endpoint_is_still_reachable_and_is_not_a_miss() {
         let mut b = crate::exchanges::binance::Binance::new(None);
         b.exchange.build_implicit_api();
-        let snake = crate::exchange::method_name_to_snake_case(
-            &Value::Str("publicGetTicker24hr".into()));
+        let snake =
+            crate::exchange::method_name_to_snake_case(&Value::Str("publicGetTicker24hr".into()));
         assert!(
             b.exchange.internals.implicit_api.contains_key(&snake),
             "implicit api has no `{snake}` entry — the `_` arm would treat a real \
@@ -233,10 +301,9 @@ mod dynamic_dispatch_tests {
     #[should_panic(expected = "NotSupported")]
     async fn unknown_dynamic_name_is_loud_not_null() {
         let mut b = crate::exchanges::binance::Binance::new(None);
-        let _ = b.call_dynamic_checked(
-            Value::Str("fetchNoSuchThingAtAll".into()),
-            vec![],
-        ).await;
+        let _ = b
+            .call_dynamic_checked(Value::Str("fetchNoSuchThingAtAll".into()), vec![])
+            .await;
     }
 
     #[tokio::test]
@@ -264,16 +331,21 @@ mod nonce_override_from_lifted_sign_tests {
     #[tokio::test]
     async fn lifted_sign_reaches_the_venue_nonce_override() {
         let mut exchange = crate::exchanges::binance::Binance::new(Some(Value::from_json(
-            &serde_json::json!({ "apiKey": "fixture-key", "secret": "fixture-secret" }))));
+            &serde_json::json!({ "apiKey": "fixture-key", "secret": "fixture-secret" }),
+        )));
         exchange.exchange.mock_response = Value::from_json(&serde_json::json!({ "orderId": 1 }));
         let before_ms = exchange.milliseconds();
         exchange.request_typed("order", &["private".to_string()], "POST",
             Value::from_json(&serde_json::json!({ "symbol": "BTCUSDT", "side": "BUY", "type": "MARKET", "quantity": "1" })),
             Value::Int(1)).await.expect("signed mock response must not require network access");
-        let Value::Str(body) = &exchange.exchange.last_request_body else { panic!("signed POST must retain its encoded body") };
+        let Value::Str(body) = &exchange.exchange.last_request_body else {
+            panic!("signed POST must retain its encoded body")
+        };
         let mut ts: Option<i64> = None;
         for kv in body.split('&') {
-            if let Some(v) = kv.strip_prefix("timestamp=") { ts = v.parse().ok(); }
+            if let Some(v) = kv.strip_prefix("timestamp=") {
+                ts = v.parse().ok();
+            }
         }
         let ts = ts.expect("numeric timestamp in the signed body");
         assert!(ts >= before_ms, "sign reached the base nonce (seconds) instead of binance's override (milliseconds): {ts} < {before_ms}");
@@ -286,7 +358,12 @@ mod nonce_override_from_lifted_sign_tests {
         let b = crate::exchanges::binanceusdm::Binanceusdm::new(None);
         let before_ms = b.milliseconds();
         let n = <crate::exchanges::binanceusdm::Binanceusdm as ExchangeBase>::nonce(&b);
-        let Value::Int(n) = n else { panic!("nonce must be an Int, got {n:?}") };
-        assert!(n >= before_ms, "binanceusdm reached the base nonce (seconds): {n} < {before_ms}");
+        let Value::Int(n) = n else {
+            panic!("nonce must be an Int, got {n:?}")
+        };
+        assert!(
+            n >= before_ms,
+            "binanceusdm reached the base nonce (seconds): {n} < {before_ms}"
+        );
     }
 }

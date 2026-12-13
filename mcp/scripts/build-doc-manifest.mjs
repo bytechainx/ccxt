@@ -1,9 +1,8 @@
 // Builds js/data/method-docs.json — the per-exchange method documentation manifest served
 // by the describe_method tool (descriptions, typed params incl. params.* keys, @see links).
 // Parses the JSDoc blocks in the monorepo's ts/src/*.ts sources directly (they follow the
-// strict convention documented in CLAUDE.md §7), so it only runs inside the ccxt monorepo:
-// at publish time the manifest ships in the npm tarball; outside the repo it skips and
-// describe_method falls back to runtime signature introspection.
+// strict convention documented in CLAUDE.md §7). Builds require the monorepo sources
+// so the npm tarball always ships the manifest used by describe_method.
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -14,8 +13,8 @@ const sourceDir = path.join (repoRoot, 'ts', 'src');
 const outputFile = path.join (here, '..', 'js', 'data', 'method-docs.json');
 
 if (!fs.existsSync (path.join (sourceDir, 'base', 'Exchange.ts'))) {
-    console.error ('[build-doc-manifest] ccxt monorepo sources not found — skipping (describe_method will use runtime introspection)');
-    process.exit (0);
+    console.error ('[build-doc-manifest] missing ts/src/base/Exchange.ts in ' + repoRoot);
+    process.exit (1);
 }
 
 const JSDOC_BLOCK = /\/\*\*([\s\S]*?)\*\/\s*(?:async\s+)?([A-Za-z0-9_]+)\s*\(/g;
@@ -115,6 +114,16 @@ if (fs.existsSync (predictionDir)) {
             manifest.exchanges[id] = { ...(manifest.exchanges[id] ?? {}), ...methods };
         }
     }
+}
+
+if (!Object.keys (manifest.base).length) {
+    console.error ('[build-doc-manifest] empty base manifest from ts/src/base/Exchange.ts');
+    process.exit (1);
+}
+
+if (!Object.keys (manifest.exchanges).length) {
+    console.error ('[build-doc-manifest] empty exchange manifest from ts/src');
+    process.exit (1);
 }
 
 fs.mkdirSync (path.dirname (outputFile), { 'recursive': true });

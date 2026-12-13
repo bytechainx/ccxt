@@ -1,8 +1,7 @@
-# GitLab CI — xhyperium/ccxt（DDR-048 / DDR-045 纯内网原生流水线）
-# 统一使用内网不可变 sha256 镜像与中央治理模板 governance.yml；禁止启用 GitHub Actions。
+# GitLab CI — xhyperium/ccxt（DDR-048 / DDR-045）
 include:
   - project: "xhyperium/workspace"
-    ref: "4ac0970ffb10b1b5b5208c9cad3f3c551ed0401f"
+    ref: "246d30751d71da72303db1661a86a96b62179bb4"
     file:
       - "/.gitlab/ci/templates/governance.yml"
 
@@ -10,113 +9,585 @@ variables:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_SPLIT_DEBUGINFO: "off"
+  CARGO_PROFILE_TEST_SPLIT_DEBUGINFO: "off"
   CARGO_BUILD_JOBS: "6"
+  CARGO_TEST_THREADS: "4"
+
+.ccxt-cache-credential-guard:
+  script:
+    # This is a tripwire. Credential injection and cache authorization belong to the runner.
+    - |
+      set -o pipefail
+      env_names="$(env -0 | cut -z -d= -f1 | tr '\0' '\n')" || exit 1
+      if grep -E '^(MINIO_.*|AWS_(CONFIG_FILE|SECRET_KEY|.*(ACCESS_KEY(_ID)?|TOKEN(_FILE)?|CREDENTIAL.*))|SCCACHE_.*(ACCESS_KEY(_ID)?|SECRET_KEY|TOKEN|CREDENTIAL.*|PASSWORD|KEY_PATH|CONNECTION_STRING))$' <<< "$env_names" >/dev/null; then
+        echo 'Raw cache credentials must be removed by the runner before the job starts' >&2
+        exit 1
+      else
+        test "$?" -eq 1 || exit 1
+      fi
 
 ci-selectors-and-guards:
   stage: validate
   image: git.xhyperium.com:5050/xhyperium/workspace/base/node@sha256:375c154c0c06aee353ac55b3d35a3021e63a1d7d720bbdcf086b3e3b96f10df7
   tags: [ci-fast]
+  variables:
+    GIT_STRATEGY: clone
+    GIT_DEPTH: "2"
+    GIT_FETCH_EXTRA_FLAGS: --no-tags
   rules:
     - if: '$GIT_GOV_MIRROR_SYNC == "true"'
       when: never
     - when: on_success
   script:
     - !reference [.credential-isolation-guard, script]
-    - test ! -d .github/workflows || ! find .github/workflows -type f | grep -q .
-    - node --test build/tests/test.pre-push.mjs build/tests/test.rust-native-tests.mjs
-    - node --experimental-strip-types --test build/tests/test.release-announcement.mjs build/tests/test.released-tags.mjs
-    - node --test build/tests/test.rust-feature-guard.mjs build/tests/test.rust-ci-scope.mjs
-    - node build/utils/rust-feature-guard.mjs
+    - !reference [.ccxt-cache-credential-guard, script]
+    - |
+      umask 022
+      set -o pipefail
+      WORK_TMP="$(mktemp -d)"
+      trap 'rm -rf -- "$WORK_TMP"' EXIT
+      chmod 0755 "$WORK_TMP"
+      install -d -o nobody -g nogroup "$WORK_TMP/home"
+      mkdir "$WORK_TMP/repo"
+      workflows="$(git ls-tree -r --name-only "$CI_COMMIT_SHA" -- .github/workflows)"
+      test -z "$workflows"
+      git archive "$CI_COMMIT_SHA" | tar -x -C "$WORK_TMP/repo"
+      chmod -R a-w "$WORK_TMP/repo"
+      as_selector() {
+        setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs --bounding-set=-all -- \
+          env -i PATH="$PATH" HOME="$WORK_TMP/home" TMPDIR="$WORK_TMP/home" "$@"
+      }
+      cd "$WORK_TMP/repo"
+      writable="$(as_selector find . \( -type d -o -type f \) -writable -print -quit)"
+      if [ -n "$writable" ]; then
+        echo "Selector checkout is writable at $writable" >&2
+        exit 1
+      fi
+      as_selector node --test build/tests/test.pre-push.mjs build/tests/test.rust-native-tests.mjs build/tests/test.ccxt-ci-coverage-report.mjs
+      as_selector node --experimental-strip-types --test build/tests/test.release-announcement.mjs build/tests/test.released-tags.mjs
+      as_selector node --test build/tests/test.rust-feature-guard.mjs build/tests/test.rust-ci-scope.mjs
+      as_selector node build/utils/rust-feature-guard.mjs
 
 rust-verify:
   stage: test
   image: git.xhyperium.com:5050/xhyperium/workspace/rust-ci@sha256:f4eb8f3921413a0e6ed2e382d5836262f6a5a42a93e6aac04638af9bd92bd46e
   tags: [ci-rust]
   variables:
+    GIT_STRATEGY: clone
     GIT_DEPTH: "2"
+    GIT_FETCH_EXTRA_FLAGS: --no-tags
+    CARGO_NET_OFFLINE: "true"
   cache:
-    key: "${CI_TRUST_LEVEL}-rust-cargo-${CI_PROJECT_PATH_SLUG}"
+    key: "${CI_TRUST_LEVEL}-rust-cargo-v3-${CI_PROJECT_PATH_SLUG}"
     paths:
-      - .cargo/registry/cache/
+      - .ci-cache/rust/registry/cache/
   rules:
     - if: '$GIT_GOV_MIRROR_SYNC == "true"'
       when: never
     - when: on_success
   script:
     - !reference [.credential-isolation-guard, script]
-    - !reference [.sccache-setup, script]
-    - rm -f ccxt-ci-evidence.json
-    - export CARGO_TARGET_DIR="$CI_PROJECT_DIR/rust/target"
-    - cargo fetch --manifest-path rust/Cargo.toml --locked
-    - cargo check --locked --manifest-path rust/ccxt-common/Cargo.toml
-    - cargo check --locked --manifest-path rust/ccxt-base/Cargo.toml --no-default-features
-    - cargo check --locked --manifest-path rust/ccxt/Cargo.toml --no-default-features
-    - cargo check --locked --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features
-    - cargo check --locked --manifest-path rust/ccxt-prediction/Cargo.toml --no-default-features
-    - cargo clippy --locked --manifest-path rust/ccxt-common/Cargo.toml -- -D warnings
-    - cargo clippy --locked --manifest-path rust/ccxt-base/Cargo.toml --no-default-features --features engine,binance,binanceusdm,binancecoinm -- -D warnings
-    - cargo clippy --locked --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features --features binance,binanceusdm,binancecoinm -- -D warnings
-    - cargo test --locked --jobs 4 --manifest-path rust/ccxt-common/Cargo.toml
-    - cargo test --locked --jobs 4 --manifest-path rust/ccxt-base/Cargo.toml --no-default-features --features engine,binance,binanceusdm,binancecoinm
-    - cargo test --locked --jobs 4 --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features --features binance,binanceusdm,binancecoinm --test binance_raw_ws --test binance_d7_negatives_ws
-    - cargo check --locked --manifest-path rust/ccxt/Cargo.toml --no-default-features --features core-venues
-    - cargo check --locked --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features --features core-venues
-    - !reference [.sccache-stats, script]
-    - |
-      cat > ccxt-ci-evidence.json <<EOF
-      {
-        "schema_version": "ccxt-ci-evidence/v1",
-        "candidate_sha": "${CI_COMMIT_SHA:-}",
-        "pipeline_id": ${CI_PIPELINE_ID:-0},
-        "job_id": ${CI_JOB_ID:-0},
-        "status": "PASS"
+    - !reference [.ccxt-cache-credential-guard, script]
+    - &ccxt-rust-prepare |
+      umask 022
+      set -o pipefail
+      rm -f ccxt-ci-evidence.json ccxt-ci-evidence.json.tmp ccxt-nightly-coverage.json
+      export GIT_NO_REPLACE_OBJECTS=1
+      check_cargo_ancestors() {
+        local dir="$1"
+        while :; do
+          if [ -e "$dir/.cargo" ] || [ -L "$dir/.cargo" ]; then
+            echo "Unexpected Cargo configuration directory $dir/.cargo" >&2
+            return 1
+          fi
+          [ "$dir" != / ] || break
+          dir="$(dirname -- "$dir")"
+        done
       }
+      check_cargo_ancestors "$(realpath "$CI_PROJECT_DIR/rust")"
+      # Each Docker job has its own /tmp. Keep every rustc input path stable across jobs.
+      WORK_TMP=/tmp/ccxt-rust-verify
+      mkdir -m 0755 -- "$WORK_TMP" || exit 1
+      BRIDGE_PID=""
+      SCCACHE_ENV=()
+      FETCH_CA_ENV=()
+      cleanup_rust_verify() {
+        if [ "${#SCCACHE_ENV[@]}" -gt 0 ]; then
+          as_rust nobody nogroup true sccache --stop-server 2>/dev/null || true
+        fi
+        if [ -n "$BRIDGE_PID" ]; then
+          kill "$BRIDGE_PID" 2>/dev/null || true
+          wait "$BRIDGE_PID" 2>/dev/null || true
+        fi
+        rm -rf -- "$WORK_TMP"
+      }
+      trap cleanup_rust_verify EXIT
+      chmod 0755 "$WORK_TMP"
+      mkdir -p "$WORK_TMP"/{resolve,repo,home,tmp,target,cargo/registry}
+      install -d -o root -g daemon -m 0750 "$WORK_TMP/evidence"
+      install -d -o daemon -g daemon -m 0700 "$WORK_TMP/report"
+      git ls-tree -rz --name-only "$CI_COMMIT_SHA" > "$WORK_TMP/tracked-paths"
+      if grep -zE '(^|/)\.cargo(/|$)' "$WORK_TMP/tracked-paths" >/dev/null; then
+        echo 'Tracked Rust .cargo configuration is forbidden' >&2
+        exit 1
+      else
+        test "$?" -eq 1
+      fi
+      fixture=ts/src/test/base/fixtures/orderRouter.json
+      coverage_script=build/utils/ccxt-ci-coverage-report.mjs
+      coverage_baseline=build/utils/ccxt-ci-expected-coverage.json
+      git archive "$CI_COMMIT_SHA" rust "$fixture" "$coverage_script" "$coverage_baseline" | tar -x -C "$WORK_TMP/repo"
+      cargo_path="$(find "$WORK_TMP/repo" -name .cargo -print -quit)"
+      test -z "$cargo_path"
+      cp -R "$WORK_TMP/repo/rust" "$WORK_TMP/resolve/"
+      chmod -R a-w "$WORK_TMP/repo"
+      check_cargo_ancestors "$WORK_TMP/resolve/rust"
+      check_cargo_ancestors "$WORK_TMP/repo/rust"
+      test -f "$WORK_TMP/repo/$fixture"
+      test ! -L "$WORK_TMP/repo/$fixture"
+      cp /usr/local/cargo/config.toml "$WORK_TMP/cargo/config.toml"
+      if [ -d /usr/local/cargo/registry/index ]; then
+        cp -R /usr/local/cargo/registry/index "$WORK_TMP/cargo/registry/"
+      fi
+      cache_dir="$CI_PROJECT_DIR/.ci-cache/rust/registry/cache"
+      test "$(realpath -m "$cache_dir")" = "$(realpath -m "$CI_PROJECT_DIR")/.ci-cache/rust/registry/cache"
+      # The runner may create world-writable checkouts. Protect the published cache from build code.
+      chown root:root "$CI_PROJECT_DIR"
+      chmod go-w "$CI_PROJECT_DIR"
+      install -d -o root -g root -m 0700 "$CI_PROJECT_DIR/.ci-cache"
+      if [ -d "$cache_dir" ]; then
+        cp -R "$cache_dir" "$WORK_TMP/cargo/registry/"
+      fi
+      for ca_var in SSL_CERT_FILE CARGO_HTTP_CAINFO; do
+        ca_file="${!ca_var:-}"
+        if [[ "$ca_file" == /* && -f "$ca_file" ]]; then
+          FETCH_CA_ENV+=("$ca_var=$ca_file")
+        fi
+      done
+      chown -R daemon:daemon "$WORK_TMP/cargo" "$WORK_TMP/home" "$WORK_TMP/tmp"
+      as_rust() {
+        local user="$1" group="$2" offline="$3"
+        shift 3
+        setpriv --reuid="$user" --regid="$group" --clear-groups --no-new-privs --bounding-set=-all -- \
+          env -i PATH="$PATH" HOME="$WORK_TMP/home" TMPDIR="$WORK_TMP/tmp" \
+          CARGO_HOME="$WORK_TMP/cargo" RUSTUP_HOME=/usr/local/rustup CARGO_TARGET_DIR="$WORK_TMP/target" \
+          CARGO_NET_OFFLINE="$offline" CARGO_TERM_COLOR="$CARGO_TERM_COLOR" CARGO_BUILD_JOBS="$CARGO_BUILD_JOBS" \
+          CARGO_PROFILE_DEV_DEBUG="$CARGO_PROFILE_DEV_DEBUG" CARGO_PROFILE_TEST_DEBUG="$CARGO_PROFILE_TEST_DEBUG" \
+          CARGO_PROFILE_DEV_SPLIT_DEBUGINFO="$CARGO_PROFILE_DEV_SPLIT_DEBUGINFO" \
+          CARGO_PROFILE_TEST_SPLIT_DEBUGINFO="$CARGO_PROFILE_TEST_SPLIT_DEBUGINFO" \
+          RUST_TEST_THREADS="$CARGO_TEST_THREADS" NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1 \
+          CI_COMMIT_SHA="$CI_COMMIT_SHA" CI_PIPELINE_ID="$CI_PIPELINE_ID" CI_JOB_ID="$CI_JOB_ID" \
+          ${SCCACHE_ENV[@]+"${SCCACHE_ENV[@]}"} "$@"
+      }
+      (
+        cd "$WORK_TMP/resolve"
+        as_rust daemon daemon true env ${FETCH_CA_ENV[@]+"${FETCH_CA_ENV[@]}"} cargo fetch --locked --manifest-path rust/Cargo.toml ||
+          as_rust daemon daemon false env ${FETCH_CA_ENV[@]+"${FETCH_CA_ENV[@]}"} cargo fetch --locked --manifest-path rust/Cargo.toml
+      )
+      if [ -d "$WORK_TMP/cargo/registry/cache" ]; then
+        rm -rf -- "$cache_dir"
+        mkdir -p "$cache_dir"
+        cp -R "$WORK_TMP/cargo/registry/cache/." "$cache_dir/"
+      fi
+      chown -R nobody:nogroup "$WORK_TMP"/{cargo,home,tmp,target}
+      if [ -S /run/sccache-host-broker/cache.sock ] && [ -r /usr/local/libexec/sccache-host-broker.mjs ] && command -v sccache >/dev/null 2>&1; then
+        bridge_port="${SCCACHE_BROKER_PORT:-17881}"
+        cache_bucket="${SCCACHE_BUCKET:-gitlab-sccache-${CI_TRUST_LEVEL:-untrusted}}"
+        cache_prefix="rust-v2/${CI_TRUST_LEVEL:-untrusted}/${CI_PROJECT_PATH_SLUG}/"
+        setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs --bounding-set=-all -- \
+          env -i PATH="$PATH" HOME="$WORK_TMP/home" TMPDIR="$WORK_TMP/tmp" \
+          node /usr/local/libexec/sccache-host-broker.mjs --bridge /run/sccache-host-broker/cache.sock "$bridge_port" \
+          > "$WORK_TMP/broker-bridge.log" 2>&1 &
+        BRIDGE_PID=$!
+        bridge_ready=0
+        for _ in $(seq 1 50); do
+          if as_rust nobody nogroup true node --input-type=module -e '
+            import http from "node:http";
+            const [port, path] = process.argv.slice(1);
+            const req = http.request({ hostname: "127.0.0.1", port, path, method: "HEAD", timeout: 1000 }, res => {
+              res.resume();
+              res.on("end", () => { process.exitCode = [200, 404].includes(res.statusCode) ? 0 : 1; });
+            });
+            req.on("error", () => { process.exitCode = 1; });
+            req.on("timeout", () => req.destroy(new Error("sccache broker timed out")));
+            req.end();
+          ' "$bridge_port" "/$cache_bucket/${cache_prefix}.sccache_check"; then
+            bridge_ready=1
+            break
+          fi
+          kill -0 "$BRIDGE_PID" 2>/dev/null || break
+          sleep 0.1
+        done
+        if [ "$bridge_ready" -ne 1 ]; then
+          cat "$WORK_TMP/broker-bridge.log" >&2 || true
+          echo 'sccache host broker bridge failed to become ready' >&2
+          exit 1
+        fi
+        SCCACHE_ENV=(
+          RUSTC_WRAPPER=sccache
+          CARGO_INCREMENTAL=0
+          SCCACHE_SERVER_UDS="$WORK_TMP/tmp/sccache.sock"
+          SCCACHE_ENDPOINT="http://127.0.0.1:${bridge_port}"
+          SCCACHE_BUCKET="$cache_bucket"
+          SCCACHE_S3_KEY_PREFIX="$cache_prefix"
+          SCCACHE_REGION="${SCCACHE_REGION:-us-east-1}"
+          SCCACHE_S3_NO_CREDENTIALS=true
+          SCCACHE_S3_USE_SSL=false
+          SCCACHE_S3_ENABLE_VIRTUAL_HOST_STYLE=false
+        )
+      fi
+      cargo_offline() { as_rust nobody nogroup true cargo "$@"; }
+      run_as_rust() { as_rust nobody nogroup true "$@"; }
+      writable="$(run_as_rust find "$WORK_TMP/repo" \( -type d -o -type f \) -writable -print -quit)"
+      if [ -n "$writable" ]; then
+        echo "Rust checkout is writable at $writable" >&2
+        exit 1
+      fi
+      # The signer pins the effective rust-verify definition, including both hashes below.
+      report_script="$WORK_TMP/repo/$coverage_script"
+      baseline="$WORK_TMP/repo/$coverage_baseline"
+      test -f "$report_script" && test ! -L "$report_script" || exit 1
+      test -f "$baseline" && test ! -L "$baseline" || exit 1
+      sha256sum -c <<EOF
+      35ec481390f4df46c78d081968942a4344462cfe1753057db725d1d0d435b0d5  $report_script
+      b9a08f3176a85ba31a6d053eb6f268feab96b8cc50677b199ddb53d3d3a88993  $baseline
       EOF
+    - |
+      changed_handwritten_format() {
+        local base="${GIT_GOV_BASE_SHA:-${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}}" file default_ref tracking_ref
+        if [ -n "$base" ]; then
+          [[ "$base" =~ ^[0-9a-f]{40}$ && ! "$base" =~ ^0+$ ]] || return 1
+          if ! git cat-file -e "$base^{commit}"; then
+            git fetch --no-tags origin "$base" || return 1
+          fi
+        elif [ "${CI_COMMIT_BRANCH:-}" = "$CI_DEFAULT_BRANCH" ]; then
+          base="${CI_COMMIT_BEFORE_SHA:-}"
+          if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]]; then
+            base="$(git rev-parse --verify "$CI_COMMIT_SHA^1")" || return 1
+          fi
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]] || return 1
+          if ! git cat-file -e "$base^{commit}"; then
+            git fetch --no-tags origin "$base" || return 1
+          fi
+        else
+          default_ref="refs/heads/$CI_DEFAULT_BRANCH"
+          tracking_ref="refs/remotes/origin/$CI_DEFAULT_BRANCH"
+          git fetch --no-tags origin "+$default_ref:$tracking_ref" || return 1
+          if ! base="$(git merge-base "$tracking_ref" "$CI_COMMIT_SHA")"; then
+            [ "$(git rev-parse --is-shallow-repository)" = true ] || return 1
+            git fetch --no-tags --unshallow origin "+$default_ref:$tracking_ref" "$CI_COMMIT_SHA" || return 1
+            base="$(git merge-base "$tracking_ref" "$CI_COMMIT_SHA")" || return 1
+          fi
+        fi
+        git diff --no-ext-diff --no-renames --diff-filter=AMT --name-only -z "$base" "$CI_COMMIT_SHA" -- \
+          ':(top,glob)**/*.rs' \
+          ':(top,glob,exclude)rust/ccxt-base/src/exchanges/**' \
+          ':(top,glob,exclude)rust/ccxt-base/src/prediction/**' \
+          ':(top,glob,exclude)rust/ccxt-pro/src/pro/**' \
+          ':(top,glob,exclude)rust/venues/*/src/exchanges/**' \
+          ':(top,glob,exclude)rust/venues-pro/*/src/pro/**' \
+          ':(top,glob,exclude)**/*_generated.rs' \
+          ':(top,glob,exclude)rust/ccxt/src/lib.rs' \
+          ':(top,glob,exclude)rust/ccxt-pro/src/lib.rs' \
+          ':(top,glob,exclude)rust/ccxt-prediction/src/lib.rs' \
+          ':(top,glob,exclude)rust/ccxt-common/src/exchange_errors.rs' \
+          ':(top,glob,exclude)rust/ccxt-common/src/pro/mod.rs' \
+          ':(top,glob,exclude)rust/tests/base/**' \
+          ':(top,glob,exclude)rust/tests/base_ws/**' \
+          ':(top,glob,exclude)rust/tests/exchange/**' \
+          ':(top,glob,exclude)rust/tests/exchange_ws/**' \
+          ':(top,glob,exclude)rust/tests/src/tests.rs' \
+          ':(top,glob,exclude)rust/tests/src/generated_cores.rs' > "$WORK_TMP/fmt-paths" || return 1
+        local -a files=()
+        mapfile -d '' -t files < "$WORK_TMP/fmt-paths" || return 1
+        printf 'Checking %s changed handwritten Rust files (baseline %s)\n' "${#files[@]}" "$base"
+        [ "${#files[@]}" -gt 0 ] || return 0
+        mkdir "$WORK_TMP/format" || return 1
+        git archive "$CI_COMMIT_SHA" -- "${files[@]}" | tar -x -C "$WORK_TMP/format" || return 1
+        # Avoid following module declarations into generated or untouched files.
+        install -m 0644 /dev/null "$WORK_TMP/rustfmt.toml" || return 1
+        (
+          cd "$WORK_TMP/format" || exit 1
+          for file in "${files[@]}"; do
+            [ -f "$file" ] && [ ! -L "$file" ] || exit 1
+          done
+          as_rust nobody nogroup true rustfmt --edition 2021 --config-path "$WORK_TMP/rustfmt.toml" \
+            --config skip_children=true --check "${files[@]/#/./}"
+        )
+      }
+      if [ "${CCXT_RUSTFMT_ALL_ENFORCED:-false}" = true ]; then
+        cargo_format_mode=workspace_all
+        if ! (cd "$WORK_TMP/repo"; cargo_offline fmt --manifest-path rust/Cargo.toml --all -- --check) > "$WORK_TMP/fmt.log" 2>&1; then
+          head -n 80 "$WORK_TMP/fmt.log"
+          exit 1
+        fi
+      else
+        cargo_format_mode=changed_handwritten_ratchet
+        if ! changed_handwritten_format > "$WORK_TMP/fmt.log" 2>&1; then
+          head -n 80 "$WORK_TMP/fmt.log"
+          echo 'Changed handwritten Rust format check failed' >&2
+          exit 1
+        fi
+      fi
+      cd "$WORK_TMP/repo"
+      cargo_offline check --locked --manifest-path rust/ccxt-common/Cargo.toml
+      for pkg in ccxt-base ccxt ccxt-pro ccxt-prediction; do
+        cargo_offline check --locked --manifest-path "rust/$pkg/Cargo.toml" --no-default-features
+      done
+      binance_features=binance,binanceusdm,binancecoinm
+      common=(--locked --manifest-path rust/ccxt-common/Cargo.toml)
+      base=(--locked --manifest-path rust/ccxt-base/Cargo.toml --no-default-features --features "engine,$binance_features")
+      pro=(--locked --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features --features "$binance_features")
+      cargo_offline clippy "${common[@]}" -- -D warnings
+      cargo_offline clippy "${base[@]}" -- -D warnings
+      cargo_offline clippy "${pro[@]}" -- -D warnings
+      # Use a runner-generated config so a candidate's nextest defaults cannot narrow these suites.
+      install -m 0644 /dev/null "$WORK_TMP/nextest.toml"
+      nextest_config=(--config-file "$WORK_TMP/nextest.toml" --user-config-file "$WORK_TMP/nextest.toml")
+      nextest_suite() {
+        local pkg="$1"
+        shift
+        cargo_offline nextest list "${nextest_config[@]}" "$@" --message-format json > "$WORK_TMP/evidence/$pkg.list.json"
+        cargo_offline nextest run "${nextest_config[@]}" "$@" --test-threads "$CARGO_TEST_THREADS" --no-tests=fail \
+          --message-format libtest-json-plus > "$WORK_TMP/evidence/$pkg.run.jsonl"
+      }
+      doctests() {
+        local pkg="$1"
+        shift
+        cargo_offline test "$@" --doc -- --list > "$WORK_TMP/evidence/$pkg.doc.list"
+        cargo_offline test "$@" --doc -- --ignored --list > "$WORK_TMP/evidence/$pkg.doc.ignored"
+        cargo_offline test "$@" --doc | tee "$WORK_TMP/evidence/$pkg.doc.run"
+      }
+      nextest_suite ccxt-common "${common[@]}"
+      nextest_suite ccxt-base "${base[@]}"
+      nextest_suite ccxt-pro "${pro[@]}" --test binance_raw_ws --test binance_d7_negatives_ws
+      doctests ccxt-common "${common[@]}"
+      doctests ccxt-base "${base[@]}"
+      for pkg in ccxt ccxt-pro; do
+        cargo_offline check --locked --manifest-path "rust/$pkg/Cargo.toml" --no-default-features --features core-venues
+      done
+      cargo_offline doc "${common[@]}" --no-deps
+      cargo_offline doc "${base[@]}" --no-deps
+      cargo_offline doc "${pro[@]}" --no-deps
+      if [ "${#SCCACHE_ENV[@]}" -gt 0 ]; then
+        as_rust nobody nogroup true sccache --show-stats 2>/dev/null || true
+      fi
+      chgrp daemon "$WORK_TMP/evidence/"*
+      chmod 0640 "$WORK_TMP/evidence/"*
+      as_rust daemon daemon true node "$report_script" \
+        "$WORK_TMP/evidence" "$WORK_TMP/report/ccxt-ci-evidence.json" "$cargo_format_mode" "$baseline"
+      install -m 0644 "$WORK_TMP/report/ccxt-ci-evidence.json" "$CI_PROJECT_DIR/ccxt-ci-evidence.json"
   artifacts:
     when: on_success
     expire_in: 7 days
     paths:
       - ccxt-ci-evidence.json
 
-mcp-test:
-  stage: test
-  image: git.xhyperium.com:5050/xhyperium/workspace/base/node@sha256:375c154c0c06aee353ac55b3d35a3021e63a1d7d720bbdcf086b3e3b96f10df7
-  tags: [ci-github]
-  variables:
-    npm_config_cache: "$CI_PROJECT_DIR/mcp/.npm"
-  cache:
-    key: "${CI_TRUST_LEVEL}-mcp-npm-${CI_PROJECT_PATH_SLUG}"
-    paths:
-      - mcp/.npm/
+nightly-all-venues-and-transpiler:
+  extends: rust-verify
+  tags: [ci-ccxt-trusted]
+  timeout: 1h
   rules:
     - if: '$GIT_GOV_MIRROR_SYNC == "true"'
       when: never
-    - if: '$CI_PIPELINE_SOURCE == "web"'
-    - changes:
-        - "mcp/**/*"
-        - ".gitlab-ci.yml"
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_TRUST_LEVEL == "trusted" && $CI_COMMIT_REF_PROTECTED == "true"'
+      when: on_success
+    - when: never
+  cache:
+    key: "${CI_TRUST_LEVEL}-nightly-v1-${CI_PROJECT_PATH_SLUG}"
+    paths:
+      - .ci-cache/rust/registry/cache/
+      - .ci-cache/nightly-npm/
   script:
     - !reference [.credential-isolation-guard, script]
-    - cd mcp && npm ci --no-audit --no-fund && npm run build && npm test && npm pack --dry-run
+    - !reference [.ccxt-cache-credential-guard, script]
+    - *ccxt-rust-prepare
+    - |
+      cd "$WORK_TMP/repo"
+      install -m 0644 /dev/null "$WORK_TMP/nextest.toml"
+      nextest=(--config-file "$WORK_TMP/nextest.toml" --user-config-file "$WORK_TMP/nextest.toml"
+        --locked --manifest-path rust/Cargo.toml -p ccxt_tests -p ccxt-common -p ccxt-base -p ccxt-pro
+        --features ccxt_tests/all-venues,ccxt-base/engine)
+      rust_status=0
+      if cargo_offline nextest list "${nextest[@]}" --message-format json > "$WORK_TMP/evidence/all-venues.list.json"; then
+        cargo_offline nextest run "${nextest[@]}" --test-threads "$CARGO_TEST_THREADS" --no-tests=fail --no-fail-fast \
+          --message-format libtest-json-plus > "$WORK_TMP/evidence/all-venues.run.jsonl" || rust_status=$?
+      else
+        rust_status=$?
+      fi
+
+      cd "$CI_PROJECT_DIR"
+      mkdir "$WORK_TMP/transpiler"
+      # The C# printer reads checked-in API return types and helper signatures.
+      git archive "$CI_COMMIT_SHA" package.json package-lock.json tsconfig.json build ts/src cs/ccxt | tar -x -C "$WORK_TMP/transpiler"
+      chmod -R a-w "$WORK_TMP/transpiler"
+      install -d -o nobody -g nogroup "$WORK_TMP"/{npm,npm-cache}
+      npm_cache="$CI_PROJECT_DIR/.ci-cache/nightly-npm"
+      test "$(realpath -m "$npm_cache")" = "$(realpath -m "$CI_PROJECT_DIR")/.ci-cache/nightly-npm"
+      if [ -d "$npm_cache" ]; then
+        cp -R "$npm_cache/." "$WORK_TMP/npm-cache/"
+        chown -R nobody:nogroup "$WORK_TMP/npm-cache"
+      fi
+      install -m 0444 "$WORK_TMP/transpiler/"{package.json,package-lock.json} "$WORK_TMP/npm/"
+      # The MCP registry snapshot only contains MCP's dependencies.
+      npm_registry="${CCXT_NIGHTLY_NPM_REGISTRY:-https://registry.npmjs.org/}"
+      install_npm() {
+        run_as_rust env NODE_EXTRA_CA_CERTS="${NODE_EXTRA_CA_CERTS:-}" npm_config_cache="$WORK_TMP/npm-cache" \
+          npm_config_registry="$npm_registry" npm_config_replace_registry_host=npmjs \
+          npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund "$@"
+      }
+      ts_status=0
+      cd "$WORK_TMP/npm"
+      if install_npm --offline || install_npm --prefer-offline; then
+        rm -rf -- "$npm_cache"
+        mkdir "$npm_cache"
+        cp -R "$WORK_TMP/npm-cache/." "$npm_cache/"
+        ln -s "$WORK_TMP/npm/node_modules" "$WORK_TMP/transpiler/node_modules"
+        cd "$WORK_TMP/transpiler"
+        run_as_rust node --import tsx --test --test-reporter "$report_script" \
+          build/tests/transpiler.test.ts > "$WORK_TMP/evidence/transpiler.run.jsonl" || ts_status=$?
+      else
+        ts_status=$?
+      fi
+
+      cd "$WORK_TMP/repo"
+      chgrp daemon "$WORK_TMP/evidence/"*
+      chmod 0640 "$WORK_TMP/evidence/"*
+      report_status=0
+      as_rust daemon daemon true node "$report_script" "$WORK_TMP/evidence" \
+        "$WORK_TMP/report/ccxt-nightly-coverage.json" nightly "$baseline" "$rust_status" "$ts_status" || report_status=$?
+      install -m 0644 "$WORK_TMP/report/ccxt-nightly-coverage.json" "$CI_PROJECT_DIR/ccxt-nightly-coverage.json"
+      test "$report_status" -eq 0
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - ccxt-nightly-coverage.json
+
+mcp-test:
+  stage: test
+  image:
+    name: git.xhyperium.com:5050/xhyperium/workspace/base/node@sha256:375c154c0c06aee353ac55b3d35a3021e63a1d7d720bbdcf086b3e3b96f10df7
+    docker:
+      platform: linux/amd64
+  tags: [ci-github]
+  variables:
+    GIT_STRATEGY: clone
+    GIT_DEPTH: "2"
+    GIT_FETCH_EXTRA_FLAGS: --no-tags
+  cache:
+    key:
+      prefix: "${CI_TRUST_LEVEL}-mcp-npm-v2-linux-x64-${CI_PROJECT_PATH_SLUG}"
+      files: [mcp/package-lock.json]
+    paths:
+      - .ci-cache/mcp-npm/
+  rules:
+    - if: '$GIT_GOV_MIRROR_SYNC == "true"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|schedule)$/'
+    # The signer independently checks the protected diff. Without a usable SHA, run the job.
+    - if: '$CI_PIPELINE_SOURCE =~ /^(push|merge_request_event|api|trigger)$/ && $GIT_GOV_BASE_SHA =~ /^[0-9a-f]{40}$/ && $GIT_GOV_BASE_SHA != "0000000000000000000000000000000000000000"'
+      changes:
+        compare_to: '$GIT_GOV_BASE_SHA'
+        paths:
+          - "mcp/**/*"
+          - "ts/src/**/*"
+          - "ts/src/test/base/fixtures/orderRouter.json"
+          - ".gitlab-ci.yml"
+    - if: '$CI_PIPELINE_SOURCE =~ /^(push|merge_request_event|api|trigger)$/ && ($GIT_GOV_BASE_SHA == null || $GIT_GOV_BASE_SHA !~ /^[0-9a-f]{40}$/ || $GIT_GOV_BASE_SHA == "0000000000000000000000000000000000000000")'
+  script:
+    - !reference [.credential-isolation-guard, script]
+    - !reference [.ccxt-cache-credential-guard, script]
+    - |
+      umask 022
+      set -o pipefail
+      WORK_TMP="$(mktemp -d)"
+      trap 'rm -rf -- "$WORK_TMP"' EXIT
+      mkdir -p "$WORK_TMP"/{repo,home,tmp,npm-cache}
+      git archive "$CI_COMMIT_SHA" mcp ts/src | tar -x -C "$WORK_TMP/repo"
+      cache_dir="$CI_PROJECT_DIR/.ci-cache/mcp-npm"
+      test "$(realpath -m "$cache_dir")" = "$(realpath -m "$CI_PROJECT_DIR")/.ci-cache/mcp-npm"
+      chown root:root "$CI_PROJECT_DIR"
+      chmod go-w "$CI_PROJECT_DIR"
+      install -d -o root -g root -m 0700 "$CI_PROJECT_DIR/.ci-cache"
+      if [ -d "$cache_dir" ]; then
+        cp -R "$cache_dir/." "$WORK_TMP/npm-cache/"
+      fi
+      chown -R nobody:nogroup "$WORK_TMP"
+      cd "$WORK_TMP/repo/mcp"
+      registry="${CCXT_NPM_REGISTRY:?Runner must supply its internal npm registry}"
+      as_mcp() {
+        setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs --bounding-set=-all -- \
+          env -i PATH="$PATH" HOME="$WORK_TMP/home" TMPDIR="$WORK_TMP/tmp" \
+          NODE_EXTRA_CA_CERTS="${NODE_EXTRA_CA_CERTS:-}" npm_config_cache="$WORK_TMP/npm-cache" \
+          npm_config_registry="$registry" npm_config_replace_registry_host=npmjs "$@"
+      }
+      as_mcp npm ci --ignore-scripts --no-audit --no-fund
+      rm -rf -- "$cache_dir"
+      mkdir -p "$cache_dir"
+      cp -R "$WORK_TMP/npm-cache/." "$cache_dir/"
+      as_mcp npm run build
+      as_mcp node --input-type=module -e '
+        import assert from "node:assert/strict";
+        import fs from "node:fs";
+        const docs = JSON.parse(fs.readFileSync("js/data/method-docs.json", "utf8"));
+        assert.ok(Object.keys(docs.base).length && Object.keys(docs.exchanges).length);
+      '
+      as_mcp npm test
+      as_mcp sh -ec 'npm pack --dry-run --json > "$TMPDIR/pack.json"'
+      as_mcp node --input-type=module -e '
+        import assert from "node:assert/strict";
+        import fs from "node:fs";
+        const [pack] = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+        for (const name of ["package.json", "js/server.js", "js/data/method-docs.json"]) {
+          assert.ok(pack.files.some(file => file.path === name && file.size > 0), `Missing npm pack entry ${name}`);
+        }
+      ' "$WORK_TMP/tmp/pack.json"
 
 rust-audit:
   stage: security
   image: git.xhyperium.com:5050/xhyperium/workspace/rust-ci@sha256:f4eb8f3921413a0e6ed2e382d5836262f6a5a42a93e6aac04638af9bd92bd46e
   tags: [ci-github]
   needs: []
-  cache:
-    key: "${CI_TRUST_LEVEL}-rust-audit-${CI_PROJECT_PATH_SLUG}"
-    paths:
-      - .cargo/advisory-db/
+  variables:
+    # Pipeline 20325 failed during depth-1 fetch in a reused checkout.
+    GIT_STRATEGY: clone
+    GIT_DEPTH: "2"
+    GIT_FETCH_EXTRA_FLAGS: --no-tags
   rules:
     - if: '$GIT_GOV_MIRROR_SYNC == "true"'
       when: never
-    - if: '$CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"'
-    - changes:
-        - "rust/Cargo.lock"
-        - "rust/**/Cargo.toml"
-        - ".gitlab-ci.yml"
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|schedule)$/'
+    - if: '$CI_PIPELINE_SOURCE =~ /^(push|merge_request_event|api|trigger)$/ && $GIT_GOV_BASE_SHA =~ /^[0-9a-f]{40}$/ && $GIT_GOV_BASE_SHA != "0000000000000000000000000000000000000000"'
+      changes:
+        compare_to: '$GIT_GOV_BASE_SHA'
+        paths:
+          - "rust/Cargo.lock"
+          - "rust/**/Cargo.toml"
+          - ".gitlab-ci.yml"
+    - if: '$CI_PIPELINE_SOURCE =~ /^(push|merge_request_event|api|trigger)$/ && ($GIT_GOV_BASE_SHA == null || $GIT_GOV_BASE_SHA !~ /^[0-9a-f]{40}$/ || $GIT_GOV_BASE_SHA == "0000000000000000000000000000000000000000")'
   script:
     - !reference [.credential-isolation-guard, script]
-    - export CARGO_HOME="$CI_PROJECT_DIR/.cargo"
-    - cargo audit --file rust/Cargo.lock
+    - !reference [.ccxt-cache-credential-guard, script]
+    - |
+      umask 022
+      set -o pipefail
+      WORK_TMP="$(mktemp -d)"
+      trap 'rm -rf -- "$WORK_TMP"' EXIT
+      chmod 0755 "$WORK_TMP"
+      install -d -o nobody -g nogroup "$WORK_TMP/home" "$WORK_TMP/cargo"
+      git archive "$CI_COMMIT_SHA" rust/Cargo.lock | tar -x -C "$WORK_TMP"
+      lockfile="$WORK_TMP/rust/Cargo.lock"
+      test -f "$lockfile" && test ! -L "$lockfile" || exit 1
+      chmod a-w "$lockfile"
+      cd "$WORK_TMP"
+      as_audit() {
+        setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs --bounding-set=-all -- \
+          env -i PATH="$PATH" HOME="$WORK_TMP/home" TMPDIR="$WORK_TMP/home" \
+          CARGO_HOME="$WORK_TMP/cargo" RUSTUP_HOME=/usr/local/rustup "$@"
+      }
+      db_snapshot="$(as_audit /usr/local/libexec/sync-rustsec-advisory-db.sh \
+        --check-freshness --mirror-root /var/cache/ci-rustsec --max-age-hours 24)" || exit 1
+      [[ "$db_snapshot" =~ ^/var/cache/ci-rustsec/\.rustsec-advisory-db/rev-[0-9a-f]{40}$ && -d "$db_snapshot" ]] || exit 1
+      as_audit cargo audit --file "$lockfile" --no-fetch --db "$db_snapshot"
