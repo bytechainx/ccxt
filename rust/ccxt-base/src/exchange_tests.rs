@@ -163,6 +163,35 @@ mod dynamic_dispatch_tests {
     use crate::exchange_generated::ExchangeBase;
     use crate::Value;
 
+    #[test]
+    fn dynamic_dispatch_fits_within_1536kib_debug_stack_budget() {
+        // Leave 512 KiB of headroom below Rust's default 2 MiB test thread stack.
+        std::thread::Builder::new()
+            .name("ccxt-stack-budget-probe".into())
+            .stack_size(1536 * 1024)
+            .spawn(|| {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("build the stack budget probe runtime");
+                runtime.block_on(async {
+                    let mut binance = crate::exchanges::binance::Binance::new(None);
+                    // Empty arguments can panic after the dispatch arm has been reached.
+                    let _ = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(
+                        binance.call_dynamic("fetch_ohlcv", vec![]),
+                    ))
+                    .await;
+                    assert_eq!(
+                        binance.exchange.internals.dynamic_dispatch_miss, None,
+                        "fetch_ohlcv must reach its dispatch arm",
+                    );
+                });
+            })
+            .expect("spawn the stack budget probe thread")
+            .join()
+            .expect("stack budget probe thread failed");
+    }
+
     #[tokio::test]
     async fn unified_method_reaches_a_dispatch_arm_not_the_null_fallthrough() {
         let mut b = crate::exchanges::binance::Binance::new(None);
