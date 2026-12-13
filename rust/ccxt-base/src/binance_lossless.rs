@@ -5,7 +5,7 @@
 
 use crate::exchange_generated::ExchangeBase;
 use crate::types::Market;
-use crate::{LosslessJson, RawPayload, Value};
+use crate::{LosslessJson, RawJsonError, RawPayload, Value};
 
 /// Binance REST 行情响应类型。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,9 +41,9 @@ pub trait BinanceLossless: ExchangeBase {
         raw: RawPayload<'a>,
         market: Option<&Market>,
         symbol: Option<&str>,
-    ) -> serde_json::Result<BinanceLosslessResponse<'a>> {
+    ) -> std::result::Result<BinanceLosslessResponse<'a>, RawJsonError> {
         let info = raw.json()?;
-        let decoded = serde_json::from_str::<serde_json::Value>(info.lexeme())?;
+        let decoded = info.to_value()?;
         let parse = |entry| match kind {
             BinanceMarketData::Trades => ExchangeBase::parse_trade(self, entry, market),
             BinanceMarketData::Klines => ExchangeBase::parse_ohlcv(self, entry, market),
@@ -62,15 +62,10 @@ pub trait BinanceLossless: ExchangeBase {
             }
         };
         let normalized = match decoded {
-            serde_json::Value::Array(entries) if kind != BinanceMarketData::DepthSnapshot => {
-                Value::array(
-                    entries
-                        .into_iter()
-                        .map(|entry| parse(Value::from(entry)))
-                        .collect(),
-                )
+            Value::Arr(entries) if kind != BinanceMarketData::DepthSnapshot => {
+                Value::array(entries.iter().cloned().map(parse).collect())
             }
-            entry => parse(Value::from(entry)),
+            entry => parse(entry),
         };
         Ok(BinanceLosslessResponse {
             normalized,

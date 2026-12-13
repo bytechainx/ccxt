@@ -183,4 +183,31 @@ async fn binance_rest_captures_invalid_utf8_and_http_errors_with_opt_in_isolatio
     assert!(RawPayload::new(&receipts[0].1).json().is_err());
     assert_eq!(receipts[1].0, RawResponseKind::Rest { status: 429 });
     assert_eq!(receipts[1].1, RATE_LIMIT);
+    drop(receipts);
+
+    // M1 对照：带 UTF-8 BOM 的 JSON 在关闭与开启 hook 时返回一致解析结果，hook 收到含 BOM 完整原字节。
+    const BOM_DEPTH: &[u8] = b"\xEF\xBB\xBF{\"lastUpdateId\":9007199254740993,\"bids\":[],\"asks\":[]}";
+    let (urls, server) = serve_once("200 OK", BOM_DEPTH, false, "/api/v3/depth").await;
+    let mut off_exchange = Binance::new(None);
+    off_exchange.urls = urls;
+    let decoded_off = off_exchange.public_get_depth(&[]).await;
+    server.await.unwrap();
+
+    let (bom_hook, bom_receipts) = recorder();
+    let (urls, server) = serve_once("200 OK", BOM_DEPTH, false, "/api/v3/depth").await;
+    let mut on_exchange = Binance::new(None);
+    on_exchange.set_raw_response_hook(Some(bom_hook));
+    on_exchange.urls = urls;
+    let decoded_on = on_exchange.public_get_depth(&[]).await;
+    server.await.unwrap();
+
+    assert_eq!(decoded_off, decoded_on);
+    assert_eq!(
+        decoded_on.as_map().unwrap()["lastUpdateId"].as_i64(),
+        Some(9_007_199_254_740_993)
+    );
+    let bom_receipts = bom_receipts.lock().unwrap();
+    assert_eq!(bom_receipts.len(), 1);
+    assert_eq!(bom_receipts[0].0, RawResponseKind::Rest { status: 200 });
+    assert_eq!(bom_receipts[0].1, BOM_DEPTH);
 }

@@ -547,8 +547,12 @@ impl Value {
             serde_json::Value::Number(n)   => {
                 if let Some(i) = n.as_i64()  {
                     Value::Int(i)
-                } else if !n.as_str().contains(['.', 'e', 'E']) {
-                    // 超出 i64 的整数以字符串保留全部位数，供 ID 字段读取。
+                } else if n.is_u64() {
+                    // Integer in (i64::MAX, u64::MAX] — a large order/trade/
+                    // account id. `Value::Int` is i64 and `f64` would round it,
+                    // so preserve the exact digits as a string (Go does the
+                    // same). CCXT's safe_integer/safe_number read it back as a
+                    // number when needed.
                     Value::Str(n.to_string().into())
                 } else if let Some(f) = n.as_f64() {
                     Value::Float(f)
@@ -3155,5 +3159,65 @@ mod omit_opt_dict_source_tests {
         assert!(matches!(p.as_ref().and_then(|x| x.get("a")), Some(Value::Int(1))));
         let moved = omit(p, Value::Str("b".into())).into_opt_dict().expect("map");
         assert!(moved.get("b").is_none() && moved.get("a").is_some());
+    }
+}
+
+#[cfg(test)]
+mod json_number_projection_tests {
+    use super::Value;
+    use crate::RawPayload;
+
+    #[test]
+    fn negative_zero_preserves_float_type_and_serialization() {
+        let json: serde_json::Value = serde_json::from_str("-0").unwrap();
+        let projected = Value::from_json(&json);
+        match projected {
+            Value::Float(f) => {
+                assert_eq!(f, 0.0);
+                assert!(f.is_sign_negative(), "bare -0 must keep negative sign");
+            }
+            other => panic!("bare -0 must project to Value::Float(-0.0), got {other:?}"),
+        }
+        assert_eq!(serde_json::to_string(&projected.to_json()).unwrap(), "-0.0");
+        assert_eq!(
+            RawPayload::new(b"-0")
+                .json()
+                .unwrap()
+                .decimal_lexeme()
+                .as_deref(),
+            Some("-0")
+        );
+    }
+
+    #[test]
+    fn integer_boundary_projection_matches_documented_i64_and_u64_limits() {
+        let parse = |raw: &str| {
+            let v: serde_json::Value = serde_json::from_str(raw).unwrap();
+            Value::from_json(&v)
+        };
+        assert_eq!(parse("-9223372036854775808"), Value::Int(i64::MIN));
+        assert_eq!(parse("9223372036854775807"), Value::Int(i64::MAX));
+        assert_eq!(
+            parse("9223372036854775808"),
+            Value::Str("9223372036854775808".into())
+        );
+        assert_eq!(
+            parse("18446744073709551615"),
+            Value::Str("18446744073709551615".into())
+        );
+        assert!(matches!(parse("18446744073709551616"), Value::Float(_)));
+        assert!(matches!(parse("-9223372036854775809"), Value::Float(_)));
+
+        // 无损原始载荷路径对任意精度整数保留完整十进制词素。
+        for raw in ["9223372036854775808", "18446744073709551616", "-9223372036854775809"] {
+            assert_eq!(
+                RawPayload::new(raw.as_bytes())
+                    .json()
+                    .unwrap()
+                    .decimal_lexeme()
+                    .as_deref(),
+                Some(raw)
+            );
+        }
     }
 }

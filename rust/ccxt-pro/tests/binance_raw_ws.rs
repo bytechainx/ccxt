@@ -85,9 +85,9 @@ fn run_ws_test<F>(future: F)
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    // Generated `ccxt_pro::pro::binance::Binance::call_dynamic` allocates ~973 KiB per frame in
-    // debug builds; nested `call_dynamic("watch_ticker")` -> `ws_handle_message` ->
-    // `call_dynamic("handle_message")` exceeds cargo test's 2 MiB default thread stack.
+    // 生成的 `ccxt_pro::pro::binance::Binance::call_dynamic` 在 debug 构建下单帧约 973 KiB；
+    // 嵌套调用链 `call_dynamic("watch_ticker")` -> `ws_handle_message` ->
+    // `call_dynamic("handle_message")` 会超出 cargo test 默认 2 MiB 线程栈，故使用 8 MiB 栈。
     let handle = std::thread::Builder::new()
         .name("binance-raw-ws".to_string())
         .stack_size(8 * 1024 * 1024)

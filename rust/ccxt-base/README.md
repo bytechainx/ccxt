@@ -119,9 +119,12 @@ share the `PredictionExchange` base (events → markets → outcomes).
   are **not yet ported**. They fail loudly with `NotSupported` rather than
   emitting an invalid signature, so those exchanges' private/trading endpoints
   are not usable yet. Public endpoints work.
-- **Integer precision** — JSON integers above `u64::MAX` still fall back to
-  `f64`; values up to `u64::MAX` are preserved losslessly (as strings when they
-  exceed `i64`).
+- **Integer precision** — in the standard `Value::from_json` projection, JSON
+  integers in `[i64::MIN, i64::MAX]` map to `Value::Int`, values in
+  `(i64::MAX, u64::MAX]` are preserved losslessly as `Value::Str`, and integers
+  below `i64::MIN` or above `u64::MAX` fall back to `Value::Float` (`f64`). For
+  exact arbitrary-precision integers or decimals (including `-0` and values
+  beyond `i64`/`u64`), read `RawPayload::json()` / `LosslessJson::decimal_lexeme()`.
 - The transpiler and dispatch layer are still being hardened; see the repo's
   Rust review notes for the current architectural roadmap.
 
