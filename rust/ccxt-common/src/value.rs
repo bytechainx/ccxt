@@ -345,7 +345,7 @@ impl Value {
             Value::Str(h) => h.to_string(),
             _ => return crate::pro::ws_client::Flight::default(),
         };
-        let url = crate::pro::ws_client::url_of(self);
+        let url = crate::pro::ws_client::client_key_of(self);
         let led = url.as_deref().is_some_and(|u| crate::pro::ws_client::begin_flight(u, &hash));
         crate::pro::ws_client::Flight { url, hash: Some(hash), led, entry: false }
     }
@@ -547,12 +547,8 @@ impl Value {
             serde_json::Value::Number(n)   => {
                 if let Some(i) = n.as_i64()  {
                     Value::Int(i)
-                } else if n.is_u64() {
-                    // Integer in (i64::MAX, u64::MAX] — a large order/trade/
-                    // account id. `Value::Int` is i64 and `f64` would round it,
-                    // so preserve the exact digits as a string (Go does the
-                    // same). CCXT's safe_integer/safe_number read it back as a
-                    // number when needed.
+                } else if !n.as_str().contains(['.', 'e', 'E']) {
+                    // 超出 i64 的整数以字符串保留全部位数，供 ID 字段读取。
                     Value::Str(n.to_string().into())
                 } else if let Some(f) = n.as_f64() {
                     Value::Float(f)
@@ -1027,8 +1023,8 @@ pub fn get_map_value(m: &HashMap<String, Value>, key: &Value) -> Value {
             if (k == "subscriptions" || k == "futures")
                 && m.contains_key("subscriptions") && m.contains_key("futures")
             {
-                if let Some(Value::Str(url)) = m.get("url") {
-                    return crate::pro::ws_client::client_field_live(url, k);
+                if let Some(key) = crate::pro::ws_client::client_key_from_fields(m) {
+                    return crate::pro::ws_client::client_field_live(key, k);
                 }
             }
             // Snapshot value wins WHEN PRESENT AND NON-NULL. Tests that

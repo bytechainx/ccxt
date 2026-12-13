@@ -161,8 +161,8 @@ all-prediction = ["prediction-binance", "prediction-hyperliquid", "prediction-ka
 ccxt-common = { path = "../ccxt-common", version = "4.5.96" }
 indexmap = { version = "2", features = ["serde"] }
 futures = "0.3"
+serde_json = "1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }
-serde_json = { version = "1", features = ["preserve_order"] }
 

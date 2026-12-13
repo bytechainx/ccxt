@@ -14,6 +14,7 @@ pub mod params;
 pub mod exchange;
 pub mod precise;
 pub mod runtime;
+pub mod raw_payload;
 
 pub mod exchange_errors;
 pub mod exchange_stubs;
@@ -31,8 +32,9 @@ pub mod pro;
 pub use error::{ExchangeError, CaughtError};
 pub use params::{Config, Params};
 pub use value::{Value, get_value, set_value, safe_string, safe_number, safe_integer, safe_bool};
-pub use exchange::{Exchange, TypedExchange, ExchangeVisitor};
+pub use exchange::{Exchange, ExchangeRuntime, TypedExchange, ExchangeVisitor};
 pub use order_router::{OrderRouter, RouterVenue, RouterResult};
+pub use raw_payload::{LosslessJson, RawPayload, RawResponseHook, RawResponseKind};
 
 /// Convenience Result alias used throughout the crate.
 pub type Result<T> = std::result::Result<T, ExchangeError>;

@@ -1,4 +1,7 @@
-//! WebSocket transport for the pro (`watch*`) API.
+//! [INPUT]: 依赖 tokio-tungstenite 的消息流和 ExchangeRuntime 的连接配置
+//! [OUTPUT]: 提供 WebSocket 订阅、消息派发和解码前原始载荷回调
+//! [POS]: Pro Exchange 共用接收层，按 URL 查找连接，采集实例拥有私有连接
+//! [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 //!
 //! This is the Rust port of the runtime side of `ts/src/base/ws/{Client,WsClient}.ts`.
 //! The transpiled `pro/<id>.rs` exchanges call — via the base `watch()` /
@@ -21,6 +24,7 @@
 #![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use futures::{SinkExt, StreamExt};
@@ -28,13 +32,53 @@ use std::sync::LazyLock;
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::Value;
+use crate::raw_payload::emit_raw_response;
+use crate::{RawResponseHook, RawResponseKind, Value};
+
+// 启用采集的实例拥有私有连接。watch 通道允许在连接上替换或清除回调，
+// sender 释放时唤醒接收任务，关闭私有连接。
+pub(crate) struct RawWsHook {
+    id: u64,
+    sender: watch::Sender<Option<RawResponseHook>>,
+}
+
+impl RawWsHook {
+    pub(crate) fn set(scope: &mut Option<Self>, hook: Option<RawResponseHook>) {
+        static NEXT_SCOPE_ID: AtomicU64 = AtomicU64::new(1);
+        if let Some(scope) = scope {
+            scope.sender.send_replace(hook);
+        } else if hook.is_some() {
+            let (sender, _) = watch::channel(hook);
+            *scope = Some(Self { id: NEXT_SCOPE_ID.fetch_add(1, Ordering::Relaxed), sender });
+        }
+    }
+}
+
+impl Drop for RawWsHook {
+    fn drop(&mut self) {
+        self.sender.send_replace(None);
+        let prefix = format!("{}\0", self.id);
+        client_op(move |store| store.clients.retain(|key, _| !key.starts_with(&prefix)));
+    }
+}
+
+fn observe_raw(
+    hook: Option<&watch::Receiver<Option<RawResponseHook>>>,
+    kind: RawResponseKind,
+    bytes: &[u8],
+) {
+    let current = hook.and_then(|receiver| receiver.borrow().clone());
+    if let Some(callback) = current {
+        emit_raw_response(&callback, kind, bytes);
+    }
+}
 
 /// Handle to one per-connection state. The state itself lives on the client
 /// store's owner thread; a handle carries only the key (`url`) and the wakeup
 /// channel its waiters await.
 pub struct ClientState {
     pub url: String,
+    registry_key: String,
     /// Bumped by the owner on every observable state change.
     gen_rx: watch::Receiver<u64>,
 }
@@ -133,6 +177,20 @@ enum ConnectClaim {
     Connected,
     Wait,
     Claimed,
+}
+
+// 拨号 future 取消或失败时释放连接槽，让同一实例可以重试。
+struct ConnectGuard<'a>(&'a ClientState);
+
+impl Drop for ConnectGuard<'_> {
+    fn drop(&mut self) {
+        self.0.with_current(|core| {
+            if core.connecting {
+                core.connecting = false;
+                bump(core);
+            }
+        });
+    }
 }
 
 /// Wake this client's waiters. The generation is what `watch::Receiver::changed`
@@ -260,10 +318,10 @@ impl ClientState {
         R: Send + 'static,
         F: FnOnce(&mut ClientCore) -> R + Send + 'static,
     {
-        let url = self.url.clone();
-        client_op(move |s| match s.clients.get_mut(&url) {
+        let key = self.registry_key.clone();
+        client_op(move |s| match s.clients.get_mut(&key) {
             Some(c) => f(c),
-            None => panic!("ccxt: no ws client state for {url}"),
+            None => panic!("ccxt: no ws client state for {key}"),
         })
     }
 
@@ -273,15 +331,29 @@ impl ClientState {
         R: Send + 'static,
         F: FnOnce(&mut ClientCore) -> R + Send + 'static,
     {
-        let url = self.url.clone();
+        let key = self.registry_key.clone();
         client_op(move |s| {
-            let c = match s.clients.get_mut(&url) {
+            let c = match s.clients.get_mut(&key) {
                 Some(c) => c,
-                None => panic!("ccxt: no ws client state for {url}"),
+                None => panic!("ccxt: no ws client state for {key}"),
             };
             let r = f(c);
             bump(c);
             r
+        })
+    }
+
+    // 后台任务持有旧连接的 handle。连接释放或重连后，迟到的任务事件不路由到新连接。
+    fn with_current<R, F>(&self, f: F) -> Option<R>
+    where
+        R: Send + 'static,
+        F: FnOnce(&mut ClientCore) -> R + Send + 'static,
+    {
+        let key = self.registry_key.clone();
+        let receiver = self.gen_rx.clone();
+        client_op(move |store| {
+            let core = store.clients.get_mut(&key)?;
+            receiver.same_channel(&core.handle.gen_rx).then(|| f(core))
         })
     }
 
@@ -294,7 +366,10 @@ impl ClientState {
     }
 
     fn push_incoming(&self, v: Value) {
-        self.with_mut(move |c| c.incoming.push_back(v));
+        self.with_current(move |c| {
+            c.incoming.push_back(v);
+            bump(c);
+        });
     }
 
     /// Await the next inbound message. `None` once the socket is closed and
@@ -476,7 +551,8 @@ impl ClientState {
 
     /// Keep-alive frame straight onto the writer queue (false once it is gone).
     fn send_ping(&self) -> bool {
-        self.with(|c| c.outgoing.send(Message::Ping(Vec::new())).is_ok())
+        self.with_current(|c| !c.closed && c.outgoing.send(Message::Ping(Vec::new())).is_ok())
+            .unwrap_or(false)
     }
 
     /// Enable the mock transport: mark connected (so `ensure_client` never opens
@@ -576,10 +652,10 @@ impl ClientState {
     /// (`client.subscriptions[chanId] = …`, common in bitfinex/chan-id venues)
     /// route back to this live `ClientState` instead of a discarded clone.
     pub fn subscriptions_value(&self) -> Value {
-        let url = self.url.clone();
+        let registry_key = self.registry_key.clone();
         self.with(move |c| {
             let mut m = indexmap::IndexMap::new();
-            m.insert("__ws_subs_url".to_string(), Value::Str(url.clone().into()));
+            m.insert("__ws_subs_url".to_string(), Value::from(registry_key.clone()));
             for (h, sub) in c.subscriptions.iter() {
                 // Tag each subscription DICT with a back-reference so a field write
                 // on it (`subscription['receivedSnapshot'] = true`) persists to this
@@ -589,7 +665,7 @@ impl ClientState {
                     Value::Dict(d) => {
                         let mut inner = (**d).clone();
                         inner.insert("__ws_sub_ref".to_string(),
-                            Value::Str(format!("{}\u{1}{}", url, h).into()));
+                            Value::Str(format!("{}\u{1}{}", registry_key, h).into()));
                         Value::Dict(std::sync::Arc::new(inner))
                     }
                     other => other.clone(),
@@ -620,7 +696,7 @@ impl ClientState {
 
     /// Snapshot of `futures` as a `Value::Map { hash: true }`.
     pub fn futures_value(&self) -> Value {
-        let url = self.url.clone();
+        let registry_key = self.registry_key.clone();
         self.with(move |c| {
             let mut m = indexmap::IndexMap::new();
             for h in c.futures.iter() {
@@ -628,12 +704,20 @@ impl ClientState {
                 // transpiled `client.futures[hash].resolve(x)` (bitget/cryptocom auth)
                 // routes back to this client — see value_resolve/value_reject.
                 let mut fh = indexmap::IndexMap::new();
-                fh.insert("url".to_string(), Value::Str(url.clone().into()));
+                put_client_url(&mut fh, &registry_key);
                 fh.insert("__ws_future_hash".to_string(), Value::Str(h.clone().into()));
                 m.insert(h.clone(), Value::Map(fh));
             }
             Value::Map(m)
         })
+    }
+
+    pub(crate) fn to_client_value(&self) -> Value {
+        let mut fields = indexmap::IndexMap::new();
+        put_client_url(&mut fields, &self.registry_key);
+        fields.insert("subscriptions".to_string(), self.subscriptions_value());
+        fields.insert("futures".to_string(), self.futures_value());
+        Value::Map(fields)
     }
 }
 
@@ -820,13 +904,24 @@ pub async fn ensure_client_with_options(
     decompress_binary: bool,
     validate_server_ssl: bool,
 ) -> Result<Arc<ClientState>, String> {
-    let state = ensure_slot(url);
+    ensure_client_for_exchange(url, headers, proxy, decompress_binary, validate_server_ssl, None).await
+}
+
+pub(crate) async fn ensure_client_for_exchange(
+    url: &str,
+    headers: &[(String, String)],
+    proxy: Option<String>,
+    decompress_binary: bool,
+    validate_server_ssl: bool,
+    raw_scope: Option<&RawWsHook>,
+) -> Result<Arc<ClientState>, String> {
+    let state = ensure_slot_for_exchange(url, raw_scope);
     // The store elects exactly one dialer per slot; a caller that loses the
     // election waits for that dial and then takes the claim itself, so two
     // callers never open two sockets.
     loop {
         let mut rx = state.waiter();
-        match state.with(|c| {
+        match state.with_current(|c| {
             if c.connected {
                 ConnectClaim::Connected
             } else if c.connecting {
@@ -836,16 +931,18 @@ pub async fn ensure_client_with_options(
                 ConnectClaim::Claimed
             }
         }) {
-            ConnectClaim::Connected => return Ok(state),
-            ConnectClaim::Claimed => break,
-            ConnectClaim::Wait => {
+            Some(ConnectClaim::Connected) => return Ok(state),
+            Some(ConnectClaim::Claimed) => break,
+            Some(ConnectClaim::Wait) => {
                 if rx.changed().await.is_err() {
                     return Err(format!("[NetworkError] ws {url} client owner is gone"));
                 }
             }
+            None => return Err(format!("[NetworkError] ws {url} client was replaced")),
         }
     }
-    let dialled = match tls_connector(validate_server_ssl) {
+    let claim = ConnectGuard(&state);
+    let ws = match tls_connector(validate_server_ssl) {
         Ok(connector) => match proxy.as_deref().filter(|p| !p.is_empty()) {
             Some(p) => connect_via_proxy(url, headers, p, connector).await,
             None => match upgrade_request(url, headers) {
@@ -857,29 +954,31 @@ pub async fn ensure_client_with_options(
             },
         },
         Err(e) => Err(e),
-    };
-    let ws = match dialled {
-        Ok(ws) => ws,
-        Err(e) => {
-            state.with_mut(|c| c.connecting = false);
-            return Err(e);
-        }
-    };
+    }?;
     let (mut write, mut read) = ws.split();
-    let maybe_rx = state.with(|c| c.pending_rx.take());
-    let mut rx = match maybe_rx {
-        Some(rx) => rx,
-        None => {
-            let e = format!("[NetworkError] ws {url} slot has no writer channel");
-            state.with_mut(|c| c.connecting = false);
-            return Err(e);
+    let mut rx = state.with_current(|core| {
+        if core.closed {
+            return None;
         }
-    };
-    state.with_mut(|c| c.last_pong_ms = now_ms());
+        let receiver = core.pending_rx.take()?;
+        core.last_pong_ms = now_ms();
+        core.connected = true;
+        core.connecting = false;
+        bump(core);
+        Some(receiver)
+    }).flatten().ok_or_else(|| format!("[NetworkError] ws {url} slot has no writer channel"))?;
+    drop(claim);
 
     // Writer task: drain the outgoing queue to the socket.
+    let (reader_stopped, mut stop_writer) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
-        while let Some(msg) = rx.recv().await {
+        loop {
+            let outgoing = tokio::select! {
+                biased;
+                _ = &mut stop_writer => None,
+                message = rx.recv() => message,
+            };
+            let Some(msg) = outgoing else { break };
             if write.send(msg).await.is_err() {
                 break;
             }
@@ -887,24 +986,48 @@ pub async fn ensure_client_with_options(
         let _ = write.close().await;
     });
 
-    // Reader task: decode frames → incoming queue.
+    // 接收任务在 JSON 解码或 binary 解压之前交付重组后的消息体。
     let st = state.clone();
+    let mut raw_hook = raw_scope.map(|scope| scope.sender.subscribe());
     tokio::spawn(async move {
-        while let Some(frame) = read.next().await {
+        loop {
+            let received = match raw_hook.as_mut() {
+                Some(hook) => tokio::select! {
+                    biased;
+                    update = hook.changed() => {
+                        if update.is_err() { break; }
+                        continue;
+                    }
+                    frame = read.next() => frame,
+                },
+                None => read.next().await,
+            };
+            let Some(frame) = received else { break };
             match frame {
-                Ok(Message::Text(t)) => st.push_incoming(parse_text(&t)),
-                Ok(Message::Binary(b)) => st.push_incoming(if decompress_binary { parse_binary(&b) } else { parse_raw_binary(&b) }),
-                Ok(Message::Pong(_)) => st.on_pong(),
+                Ok(Message::Text(text)) => {
+                    observe_raw(raw_hook.as_ref(), RawResponseKind::WebSocketText, text.as_bytes());
+                    st.push_incoming(parse_text(&text));
+                }
+                Ok(Message::Binary(bytes)) => {
+                    observe_raw(raw_hook.as_ref(), RawResponseKind::WebSocketBinary, &bytes);
+                    let parsed = if decompress_binary { parse_binary(&bytes) } else { parse_raw_binary(&bytes) };
+                    st.push_incoming(parsed);
+                }
+                Ok(Message::Pong(_)) => {
+                    st.with_current(|core| core.last_pong_ms = now_ms());
+                }
                 // tungstenite answers Ping frames with Pong automatically.
                 Ok(Message::Ping(_)) => {}
                 Ok(Message::Close(_)) | Err(_) => break,
                 _ => {}
             }
         }
-        st.with_mut(|c| {
+        st.with_current(|c| {
             c.connected = false;
             c.closed = true;
+            bump(c);
         });
+        let _ = reader_stopped.send(());
     });
 
     // Keep-alive: an unsolicited Ping every 30s; the peer's Pong updates
@@ -915,19 +1038,12 @@ pub async fn ensure_client_with_options(
         iv.tick().await; // first tick fires immediately; skip it
         loop {
             iv.tick().await;
-            if st2.is_closed() {
-                break;
-            }
             if !st2.send_ping() {
                 break;
             }
         }
     });
 
-    state.with_mut(|c| {
-        c.connected = true;
-        c.connecting = false;
-    });
     Ok(state)
 }
 
@@ -945,17 +1061,28 @@ pub fn client_field_live(url: &str, field: &str) -> Value {
 /// Get-or-create the registry slot for `url` WITHOUT connecting the socket, so
 /// `client.subscriptions` written before `watch()` connects still persist.
 fn ensure_slot(url: &str) -> Arc<ClientState> {
-    let u = url.to_string();
+    ensure_slot_for_exchange(url, None)
+}
+
+fn ensure_slot_for_exchange(url: &str, raw_scope: Option<&RawWsHook>) -> Arc<ClientState> {
+    let registry_key = match raw_scope {
+        Some(scope) => format!("{}\0{url}", scope.id),
+        None => url.to_owned(),
+    };
+    ensure_slot_for_key(registry_key)
+}
+
+fn ensure_slot_for_key(key: String) -> Arc<ClientState> {
     client_op(move |s| {
-        if let Some(c) = s.clients.get(&u) {
+        if let Some(c) = s.clients.get(&key) {
             if !c.closed {
                 return c.handle.clone();
             }
         }
         let (out_tx, out_rx) = mpsc::unbounded_channel::<Message>();
         let (gen_tx, gen_rx) = watch::channel(0u64);
-        let handle = Arc::new(ClientState { url: u.clone(), gen_rx });
-        s.clients.insert(u.clone(), ClientCore {
+        let handle = Arc::new(ClientState { url: registry_url(&key).to_owned(), registry_key: key.clone(), gen_rx });
+        s.clients.insert(key, ClientCore {
             handle: handle.clone(),
             outgoing: out_tx,
             pending_rx: Some(out_rx),
@@ -1053,14 +1180,13 @@ pub fn mock_reject_futures(url: &str) {
 /// live snapshots of `subscriptions` / `futures` (the fields venues read via
 /// `get_value(&client, "subscriptions")`).
 pub fn client_value(url: &str) -> Value {
+    client_value_for_exchange(url, None)
+}
+
+pub(crate) fn client_value_for_exchange(url: &str, raw_scope: Option<&RawWsHook>) -> Value {
     // Pre-register the slot so subscriptions written on this handle (before the
     // socket connects) persist and read back — upbit-style subscribe building.
-    let c = ensure_slot(url);
-    let mut m = indexmap::IndexMap::new();
-    m.insert("url".to_string(), Value::Str(url.to_string().into()));
-    m.insert("subscriptions".to_string(), c.subscriptions_value());
-    m.insert("futures".to_string(), c.futures_value());
-    Value::Map(m)
+    ensure_slot_for_exchange(url, raw_scope).to_client_value()
 }
 
 /// Typed client handle for the ws drive loop.
@@ -1161,7 +1287,7 @@ impl ClientHandle {
 /// flights on a never-dialed pseudo-url, because the real user-data url embeds
 /// the credential the flight is fetching).
 pub fn begin_flight(url: &str, hash: &str) -> bool {
-    ensure_slot(url).flight_begin(hash)
+    ensure_slot_for_key(url.to_owned()).flight_begin(hash)
 }
 
 
@@ -1200,7 +1326,7 @@ impl From<&Flight> for Value {
             (_, h) => return Value::from(h),
         };
         let mut m = indexmap::IndexMap::new();
-        m.insert("url".to_string(), Value::from(url));
+        put_client_url(&mut m, url);
         if f.entry {
             m.insert("__ws_future_hash".to_string(), Value::from(hash));
         } else {
@@ -1219,7 +1345,7 @@ impl From<&Value> for Flight {
     fn from(v: &Value) -> Flight {
         let led = matches!(crate::get_value(v, &Value::Str("__ws_flight_led".into())), Value::Bool(true));
         let entry = crate::get_value(v, &Value::Str("__ws_flight_hash".into())).is_null() && future_hash_of(v).is_some();
-        Flight { url: url_of(v), hash: flight_hash_of(v), led, entry }
+        Flight { url: client_key_of(v), hash: flight_hash_of(v), led, entry }
     }
 }
 
@@ -1305,7 +1431,7 @@ pub async fn ws_await_flight(handle: impl Into<Flight>) -> Value {
         if tokio::time::timeout_at(deadline, rx.changed()).await.is_err() {
             panic!(
                 "[NetworkError] timed out waiting for the in-flight '{}' on {}",
-                hash, url
+                hash, registry_url(&url)
             );
         }
     }
@@ -1317,6 +1443,28 @@ pub fn url_of(client: &Value) -> Option<String> {
         Value::Str(s) => Some(s.to_string()),
         _ => None,
     }
+}
+
+// handle 的 `url` 保留交易所 URL，`__ws_client_key` 只用于路由私有连接。
+fn registry_url(key: &str) -> &str {
+    key.split_once('\0').map_or(key, |(_, url)| url)
+}
+
+fn put_client_url(fields: &mut indexmap::IndexMap<String, Value>, key: &str) {
+    let url = registry_url(key);
+    fields.insert("url".to_string(), Value::from(url));
+    if key != url {
+        fields.insert("__ws_client_key".to_string(), Value::from(key));
+    }
+}
+
+pub(crate) fn client_key_of(client: &Value) -> Option<String> {
+    client.as_map().and_then(client_key_from_fields).map(str::to_owned)
+}
+
+pub(crate) fn client_key_from_fields(fields: &indexmap::IndexMap<String, Value>) -> Option<&str> {
+    fields.get("__ws_client_key").and_then(Value::as_str)
+        .or_else(|| fields.get("url").and_then(Value::as_str))
 }
 
 /// `k in client.subscriptions|futures` on the handle's snapshot (a non-string key is never present).
@@ -1337,12 +1485,12 @@ pub fn value_resolve(client: &Value, value: Value, hash: Option<&str>) -> Value 
     // `client.futures[hash].resolve(value)` — the future handle carries its own
     // hash, so there is no second arg. Resolve that hash.
     if let Some(hash) = future_hash_of(client) {
-        if let Some(url) = url_of(client) {
+        if let Some(url) = client_key_of(client) {
             if let Some(c) = get_client(&url) { c.resolve(&hash, value.clone()); }
         }
         return value;
     }
-    if let (Some(url), Some(hash)) = (url_of(client), hash) {
+    if let (Some(url), Some(hash)) = (client_key_of(client), hash) {
         if let Some(c) = get_client(&url) {
             c.resolve(hash, value.clone());
         }
@@ -1362,12 +1510,12 @@ fn future_hash_of(client: &Value) -> Option<String> {
 pub fn value_reject(client: &Value, err: Value, hash: Option<&str>) -> Value {
     // `client.futures[hash].reject(error)` — future handle carries its own hash.
     if let Some(hash) = future_hash_of(client) {
-        if let Some(url) = url_of(client) {
+        if let Some(url) = client_key_of(client) {
             if let Some(c) = get_client(&url) { c.reject(&hash, err.clone()); }
         }
         return err;
     }
-    if let Some(url) = url_of(client) {
+    if let Some(url) = client_key_of(client) {
         if let Some(c) = get_client(&url) {
             match hash {
                 Some(hash) => c.reject(hash, err.clone()),
@@ -1381,7 +1529,7 @@ pub fn value_reject(client: &Value, err: Value, hash: Option<&str>) -> Value {
 
 /// `client.send(message)` routed by URL. Serialises non-string payloads to JSON.
 pub fn value_send(client: &Value, args: &[Value]) -> Value {
-    if let Some(url) = url_of(client) {
+    if let Some(url) = client_key_of(client) {
         if let Some(c) = get_client(&url) {
             let payload = match args.get(0) {
                 Some(Value::Str(s)) => s.to_string(),
@@ -1398,7 +1546,7 @@ pub fn value_send(client: &Value, args: &[Value]) -> Value {
 /// here with `Value::Null` — there is no error to deliver, so fall back to
 /// the internal wipe rather than rejecting every waiter with a null error.
 pub fn value_reset(client: &Value, error: Value) -> Value {
-    if let Some(url) = url_of(client) {
+    if let Some(url) = client_key_of(client) {
         if let Some(c) = get_client(&url) {
             if matches!(error, Value::Null) {
                 c.reset();
@@ -1412,7 +1560,7 @@ pub fn value_reset(client: &Value, error: Value) -> Value {
 
 /// `client.on_pong(...)` routed by URL.
 pub fn value_on_pong(client: &Value) -> Value {
-    if let Some(url) = url_of(client) {
+    if let Some(url) = client_key_of(client) {
         if let Some(c) = get_client(&url) {
             c.on_pong();
         }
@@ -1630,6 +1778,107 @@ mod tests {
         // First streamed ticker.
         assert_eq!(result, Value::Str("100.5".into()));
         drop_client(&url);
+    }
+
+    #[tokio::test]
+    async fn raw_hook_receives_original_messages_before_json_and_decompression() {
+        use std::io::Write;
+        use std::sync::Mutex;
+        use std::time::Duration;
+        use tokio_tungstenite::tungstenite::protocol::frame::{coding::{Data, OpCode}, Frame};
+
+        let text = " {\"i\":9007199254740993, \"p\":0.0000001234500} \n";
+        let invalid = " {\"broken\":] } \n";
+        let binary = b" {\"last\":\"102.0\"} \n";
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gzip.write_all(binary).unwrap();
+        let compressed = gzip.finish().unwrap();
+        let sent = compressed.clone();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let (first, rest) = text.as_bytes().split_at(9);
+            ws.send(WsMessage::Frame(Frame::message(first.to_vec(), OpCode::Data(Data::Text), false))).await.unwrap();
+            ws.send(WsMessage::Ping(vec![0x15])).await.unwrap();
+            ws.send(WsMessage::Frame(Frame::message(rest.to_vec(), OpCode::Data(Data::Continue), true))).await.unwrap();
+            ws.send(WsMessage::Text(invalid.to_owned())).await.unwrap();
+            ws.send(WsMessage::Binary(sent)).await.unwrap();
+            ws.close(None).await.unwrap();
+        });
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let captured = seen.clone();
+        let mut hook = None;
+        RawWsHook::set(&mut hook, Some(Arc::new(move |kind, payload| {
+            captured.lock().unwrap().push((kind, payload.bytes().to_vec()));
+        })));
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let client = ensure_client_for_exchange(&url, &[], None, true, true, hook.as_ref()).await.unwrap();
+            let message = client.next_message().await.unwrap();
+            assert_eq!(crate::get_value(&message, &Value::from("i")), Value::Int(9007199254740993));
+            assert_eq!(client.next_message().await, Some(Value::from(invalid)));
+            let message = client.next_message().await.unwrap();
+            assert_eq!(crate::get_value(&message, &Value::from("last")), Value::from("102.0"));
+            assert_eq!(client.next_message().await, None);
+            server.await.unwrap();
+        }).await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), vec![
+            (RawResponseKind::WebSocketText, text.as_bytes().to_vec()),
+            (RawResponseKind::WebSocketText, invalid.as_bytes().to_vec()),
+            (RawResponseKind::WebSocketBinary, compressed),
+        ]);
+    }
+
+    #[tokio::test]
+    async fn raw_hook_is_isolated_by_exchange_at_the_same_url_and_can_be_disabled() {
+        use crate::exchange::ExchangeRuntime;
+        use std::sync::Mutex;
+        use std::time::Duration;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (resume, wait) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut enabled = tokio_tungstenite::accept_async(stream).await.unwrap();
+            assert_eq!(enabled.next().await.unwrap().unwrap(), WsMessage::Text("enabled".into()));
+            enabled.send(WsMessage::Text("{\"last\":\"first\"}".into())).await.unwrap();
+
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut other = tokio_tungstenite::accept_async(stream).await.unwrap();
+            assert_eq!(other.next().await.unwrap().unwrap(), WsMessage::Text("other".into()));
+            other.send(WsMessage::Text("{\"last\":\"other\"}".into())).await.unwrap();
+
+            wait.await.unwrap();
+            enabled.send(WsMessage::Text("{\"last\":\"after-disable\"}".into())).await.unwrap();
+            // 采集实例释放时关闭其私有连接。
+            assert!(matches!(enabled.next().await, Some(Ok(WsMessage::Close(_)))));
+            other.close(None).await.unwrap();
+        });
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let captured = seen.clone();
+        let mut enabled = TestWsCore { exchange: crate::exchange::Exchange::new(None) };
+        let mut other = TestWsCore { exchange: crate::exchange::Exchange::new(None) };
+        enabled.set_raw_response_hook(Some(Arc::new(move |_, payload| {
+            captured.lock().unwrap().push(payload.bytes().to_vec());
+        })));
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let first = enabled.watch(url.as_str(), "ticker", Value::from("enabled"), "ticker", Value::Null).await;
+            assert_eq!(first, Value::from("first"));
+            let second = other.watch(url.as_str(), "ticker", Value::from("other"), "ticker", Value::Null).await;
+            assert_eq!(second, Value::from("other"));
+            enabled.set_raw_response_hook(None);
+            resume.send(()).unwrap();
+            let third = enabled.watch(url.as_str(), "ticker", Value::Null, "ticker", Value::Null).await;
+            assert_eq!(third, Value::from("after-disable"));
+            drop(enabled);
+            server.await.unwrap();
+        }).await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), vec![b"{\"last\":\"first\"}".to_vec()]);
     }
 
     // ── single-flight (client.future / client.reusableFuture) ───────────────

@@ -114,3 +114,8 @@ ccxt-base = { path = "../ccxt-base", version = "4.5.96", features = ["engine"] }
 # Everything else is reached through `ccxt_base::*` re-exports.
 futures = "0.3"
 indexmap = { version = "2", features = ["serde"] }
+
+[dev-dependencies]
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "net", "sync", "time"] }
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }

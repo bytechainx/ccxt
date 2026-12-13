@@ -29,6 +29,8 @@ use sha1::Sha1;
 use md5::Md5;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use crate::{Value, ExchangeError, Result};
+use crate::raw_payload::emit_raw_response;
+pub use crate::raw_payload::{RawPayload, RawResponseHook, RawResponseKind};
 
 
 /// Callback type used by derived exchanges to provide their `describe()` data.
@@ -144,6 +146,8 @@ fn now_ms() -> i64 {
 
 pub struct Internals {
     pub http_client:    Option<reqwest::Client>,
+    raw_response_hook: Option<RawResponseHook>,
+    pub(crate) raw_ws_hook: Option<crate::pro::ws_client::RawWsHook>,
     /// `validateServerSsl` the cached `http_client` was built with, so a later flip rebuilds it.
     pub http_client_validates_ssl: bool,
     pub describe_cb:    Option<DescribeCallback>,
@@ -298,6 +302,8 @@ impl Default for Internals {
     fn default() -> Self {
         Self {
             http_client:      None,
+            raw_response_hook: None,
+            raw_ws_hook: None,
             http_client_validates_ssl: true,
             describe_cb:      None,
             last_rest_ts:     0,
@@ -1448,6 +1454,13 @@ fn ws_string_list(v: &Value) -> Vec<String> {
 }
 
 pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
+    /// 为当前实例安装或清除 REST 与 WebSocket 解码前回调。
+    /// 构造时默认关闭。克隆实例需要各自安装回调。
+    fn set_raw_response_hook(&mut self, hook: Option<RawResponseHook>) {
+        crate::pro::ws_client::RawWsHook::set(&mut self.internals.raw_ws_hook, hook.clone());
+        self.internals.raw_response_hook = hook;
+    }
+
     fn fetch(&mut self, url: Value, optional_args: &[Value]) -> impl ::std::future::Future<Output = Value> + Send { async move {
         let url_str = match &url { Value::Str(s) => s.to_string(), _ => crate::runtime::stringify_param(&url).into() };
         let method = optional_args.get(0).cloned().unwrap_or(Value::Str("GET".into()));
@@ -1509,7 +1522,10 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
             }).collect(),
             _ => Vec::new(),
         };
-        let client = match crate::pro::ws_client::ensure_client_with_options(&url, &__ws_headers, __ws_proxy, __decompress_binary, self.validates_server_ssl()).await {
+        let client = match crate::pro::ws_client::ensure_client_for_exchange(
+            &url, &__ws_headers, __ws_proxy, __decompress_binary, self.validates_server_ssl(),
+            self.internals.raw_ws_hook.as_ref(),
+        ).await {
             Ok(c) => c,
             Err(e) => panic!("{}", e),
         };
@@ -1542,7 +1558,7 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
         crate::runtime::add_element_to_object(
             &mut self.clients,
             &Value::Str(url.clone().into()),
-            crate::pro::ws_client::client_value(&url),
+            client.to_client_value(),
         );
         // If an ancestor ws_run on this task is already driving `url`, don't
         // start a nested loop — the subscribe frame was sent above; report the
@@ -1654,7 +1670,7 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
                 eprintln!("[wsmsg] {}", s.chars().take(n).collect::<String>());
             }
             let mut client_handle = crate::pro::ws_client::ClientHandle::from_value(
-                crate::pro::ws_client::client_value(&url));
+                client.to_client_value());
             self.ws_handle_message(&mut client_handle, msg).await;
         }
     } }
@@ -1817,7 +1833,13 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
         }
         let response_headers_value = Value::Map(response_headers.into_iter().collect());
         self.last_response_headers = response_headers_value.clone();
-        let text   = resp.text().await?;
+        let text = if let Some(hook) = &self.internals.raw_response_hook {
+            let body = resp.bytes().await?;
+            emit_raw_response(hook, RawResponseKind::Rest { status }, &body);
+            String::from_utf8_lossy(&body).into_owned()
+        } else {
+            resp.text().await?
+        };
         timings_add(0, __http_t0.elapsed().as_nanos() as u64, 0);
         if self.is_verbose() {
             eprintln!("[ccxt] ← {status} {} bytes", text.len());

@@ -49,6 +49,21 @@ method by name (`R = Value` for methods without a typed signature). To pick a ve
 by id at runtime, `exchanges::with_exchange(id, config, visitor)` builds the concrete
 venue and passes it to your `ExchangeVisitor`.
 
+## Binance 原始行情与无损数值
+
+在 Binance、Binanceusdm 或 Binancecoinm 实例上，使用 `ExchangeRuntime::set_raw_response_hook`
+安装同步回调。REST 响应体与 `ccxt-pro` 收到的 WS 文本及二进制消息在 JSON 解码前交给回调。
+WS 会重组消息分片。REST 载荷位于 HTTP 内容解压之后，WS 的应用层压缩消息则保留压缩字节。
+需要在回调外使用原文时，复制 `raw.bytes()`。`raw.sha256()` 对同一份字节计算摘要。
+钩子默认关闭。请在首次订阅前安装钩子，使 WS 连接归属当前实例。
+
+`ccxt_base::binance_lossless::BinanceLossless` 为 REST 行情提供完整原文和现有统一投影。
+通过 `result.info.pointer("/0/4")` 读取 K 线首行收盘价，再通过 `decimal_lexeme()`
+取得十进制文本。`lexeme()` 保留 JSON 引号与转义，`result.raw` 还保留根值外的空白。
+统一投影继续使用 CCXT 的数值类型，精确计算应接收 `decimal_lexeme()` 返回的文本。
+`DepthSnapshot` 使用 `parse_order_book` 的投影，交易所时间和更新 ID 可从 `info` 读取。
+`MarkPrice` 使用 `premiumIndex` 的资金费率投影。
+
 ## Feature flags
 
 | feature | what it enables |
