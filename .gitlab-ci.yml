@@ -1,21 +1,45 @@
+spec:
+  inputs:
+    source_ref:
+      default: ''
+      regex: '^($|refs/heads/main|refs/pull/[1-9][0-9]*/merge)$'
+    source_sha:
+      default: ''
+      regex: '^($|[0-9a-f]{40})$'
+---
 workflow:
   rules:
-    - if: '$CI_PROJECT_PATH == "xhyperium/ccxt" && $CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PROJECT_PATH != "xhyperium/ccxt"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID'
     - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == "push"'
       when: never
-    - if: '$CI_PROJECT_PATH == "xhyperium/ccxt" && $CI_COMMIT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != "master"'
+
+variables:
+  CCXT_SOURCE_REF: '$[[ inputs.source_ref ]]'
+  CCXT_SOURCE_SHA: '$[[ inputs.source_sha ]]'
 
 default:
   image: git.xhyperium.com:5050/xhyperium/workspace/base/node@sha256:69c6e263db01e9946c7743bbbe9f7b1ba0df384d27ec09e08e5832d6acd3daf3
   tags: [ci-github]
   interruptible: true
+  before_script:
+    - source .gitlab/ci/checkout.sh
 
 mcp:
   rules:
+    - if: '$CCXT_SOURCE_REF'
     - changes:
         - mcp/**/*
         - .gitlab-ci.yml
+        - .github/workflows/mcp.yml
   script:
+    - |
+      if [[ -n $CCXT_SOURCE_REF ]] && git diff --quiet HEAD^1 HEAD -- mcp .github/workflows/mcp.yml; then
+        echo 'No MCP changes in this revision.'
+        exit 0
+      fi
     - cd mcp
     - npm ci
     - npm run build
@@ -26,3 +50,12 @@ ci-selectors:
   script:
     - node --test build/tests/test.pre-push.mjs build/tests/test.rust-native-tests.mjs
     - node --experimental-strip-types --test build/tests/test.release-announcement.mjs build/tests/test.released-tags.mjs
+
+language:
+  image: ghcr.io/catthehacker/ubuntu@sha256:8e57382b826937c614b5a7434655bc44ce25eef529d85fab08c497beaa165863
+  timeout: 2h
+  parallel:
+    matrix:
+      - LANGUAGE: [js, python, php, cs, java, go-app, rust]
+  script:
+    - bash "$CCXT_CI_TOOLS/language.sh" "$LANGUAGE"
