@@ -16,10 +16,10 @@ name = "ccxt_pro"
 path = "src/lib.rs"
 
 [features]
-# `all` (the default) keeps today's behaviour: every WebSocket venue compiles.
-# Pick venues instead to cut build time and memory by two orders of magnitude:
-#   ccxt-pro = { version = "…", default-features = false, features = ["binance", "kraken"] }
-default = ["all"]
+# Explicit venue selection is mandatory (`default = []`) so consumers and workspace
+# builds never silently compile all WebSocket venues:
+#   ccxt-pro = { version = "…", default-features = false, features = ["binance", "okx"] }
+default = []
 # BEGIN GENERATED FEATURES (emitted by build/rustTranspiler.ts)
 alpaca = ["ccxt-base/alpaca"]
 apex = ["ccxt-base/apex"]
@@ -98,6 +98,7 @@ whitebit = ["ccxt-base/whitebit"]
 woo = ["ccxt-base/woo"]
 woofipro = ["ccxt-base/woofipro"]
 xt = ["ccxt-base/xt"]
+core-venues = ["binance", "binancecoinm", "binanceus", "binanceusdm", "coinbase", "coinbaseexchange", "coinbaseinternational", "hyperliquid", "myokx", "okx", "okxus"]
 all = ["alpaca", "apex", "aster", "backpack", "bequant", "binance", "binancecoinm", "binanceus", "binanceusdm", "bingx", "bit2me", "bitfinex", "bitget", "bithumb", "bitopro", "bitrue", "bitstamp", "bittrade", "bitvavo", "blockchaincom", "blofin", "bullish", "bybit", "bybiteu", "bybitid", "cex", "coinbase", "coinbaseexchange", "coinbaseinternational", "coincheck", "coinone", "cryptocom", "deepcoin", "deribit", "derive", "dydx", "extended", "gate", "gateeu", "gemini", "grvt", "hashkey", "hitbtc", "hollaex", "htx", "hyperliquid", "independentreserve", "interactivebrokers", "kraken", "krakenfutures", "kucoin", "kucoinfutures", "lbank", "lighter", "luno", "mexc", "modetrade", "mudrex", "myokx", "nado", "ndax", "okx", "okxus", "onetrading", "p2b", "pacifica", "paradex", "phemex", "poloniex", "polymarket", "toobit", "upbit", "weex", "whitebit", "woo", "woofipro", "xt"]
 # END GENERATED FEATURES
 

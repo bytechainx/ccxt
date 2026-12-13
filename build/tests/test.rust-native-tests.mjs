@@ -12,13 +12,16 @@ test('runtime, generator, shared base and dependency changes select native tests
         'rust/ccxt-common/src/exchange.rs', 'rust/ccxt-common/src/value.rs',
         'rust/ccxt-base/src/exchange.rs', 'rust/ccxt-base/src/value.rs',
         'rust/ccxt-base/tests/regression.rs', 'rust/ccxt-base/Cargo.toml',
-        'rust/ccxt-common/Cargo.toml',
+        'rust/ccxt-common/Cargo.toml', 'rust/venues/binance/Cargo.toml',
+        'rust/venues/okx/src/lib.rs',
         'rust/Cargo.toml', 'rust/Cargo.lock', 'ts/src/base/ws/Cache.ts',
         'build/rustTranspiler.ts',
         'build/rustFutureGenerator.ts', 'build/rust/helpers/new-pass.mjs',
         'build/granular-rust-build.ts', 'build/cache-remove-call.js',
         'package.json', 'package-lock.json', '.gitlab-ci.yml',
         'build/utils/rust-native-tests.mjs', 'build/tests/test.rust-native-tests.mjs',
+        'build/utils/rust-feature-guard.mjs', 'build/utils/rust-registries.mjs',
+        'build/utils/rust-ci-scope.mjs', 'build/utils/ti-rust.sh',
     ]) assert.equal(needsRustNativeTests([file]), true, file);
 });
 
@@ -27,6 +30,8 @@ test('gitlab pipeline runs native rust checks, clippy and regression tests', () 
     const selectorsJob = pipeline.split(/^ci-selectors-and-guards:\s*\n/m)[1]?.split(/\n[a-z0-9_-]+:\s*\n/)[0];
     assert.ok(selectorsJob, 'ci-selectors-and-guards job must exist');
     assert.match(selectorsJob, /node --test build\/tests\/test\.pre-push\.mjs build\/tests\/test\.rust-native-tests\.mjs/);
+    assert.match(selectorsJob, /node --test build\/tests\/test\.rust-feature-guard\.mjs build\/tests\/test\.rust-ci-scope\.mjs/);
+    assert.match(selectorsJob, /node build\/utils\/rust-feature-guard\.mjs/);
 
     const rustVerifyJob = pipeline.split(/^rust-verify:\s*\n/m)[1]?.split(/\n[a-z0-9_-]+:\s*\n/)[0];
     assert.ok(rustVerifyJob, 'rust-verify job must exist');
@@ -34,12 +39,17 @@ test('gitlab pipeline runs native rust checks, clippy and regression tests', () 
     assert.match(rustVerifyJob, /cargo fetch --manifest-path rust\/Cargo\.toml --locked/);
     assert.match(rustVerifyJob, /cargo check --locked --manifest-path rust\/ccxt-common\/Cargo\.toml/);
     assert.match(rustVerifyJob, /cargo check --locked --manifest-path rust\/ccxt-base\/Cargo\.toml --no-default-features/);
+    assert.match(rustVerifyJob, /cargo check --locked --manifest-path rust\/ccxt\/Cargo\.toml --no-default-features/);
+    assert.match(rustVerifyJob, /cargo check --locked --manifest-path rust\/ccxt-pro\/Cargo\.toml --no-default-features/);
+    assert.match(rustVerifyJob, /cargo check --locked --manifest-path rust\/ccxt-prediction\/Cargo\.toml --no-default-features/);
     assert.match(rustVerifyJob, /cargo clippy --locked --manifest-path rust\/ccxt-common\/Cargo\.toml -- -D warnings/);
     assert.match(rustVerifyJob, /cargo clippy --locked --manifest-path rust\/ccxt-base\/Cargo\.toml --no-default-features --features engine,binance,binanceusdm,binancecoinm -- -D warnings/);
     assert.match(rustVerifyJob, /cargo clippy --locked --manifest-path rust\/ccxt-pro\/Cargo\.toml --no-default-features --features binance,binanceusdm,binancecoinm -- -D warnings/);
     assert.match(rustVerifyJob, /cargo test --locked --jobs 4 --manifest-path rust\/ccxt-common\/Cargo\.toml/);
     assert.match(rustVerifyJob, /cargo test --locked --jobs 4 --manifest-path rust\/ccxt-base\/Cargo\.toml --no-default-features --features engine,binance,binanceusdm,binancecoinm/);
     assert.match(rustVerifyJob, /cargo test --locked --jobs 4 --manifest-path rust\/ccxt-pro\/Cargo\.toml --no-default-features --features binance,binanceusdm,binancecoinm --test binance_raw_ws/);
+    assert.match(rustVerifyJob, /cargo check --locked --manifest-path rust\/ccxt\/Cargo\.toml --no-default-features --features core-venues/);
+    assert.match(rustVerifyJob, /cargo check --locked --manifest-path rust\/ccxt-pro\/Cargo\.toml --no-default-features --features core-venues/);
 });
 
 test('ordinary exchange, generated venue and documentation changes stay scoped', () => {

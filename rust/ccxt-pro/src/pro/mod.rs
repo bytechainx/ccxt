@@ -319,6 +319,7 @@ pub use woofipro::Woofipro;
 pub use xt::Xt;
 
 /// Build the venue named `id` and run `visitor` on it; `None` for an id not compiled in.
+#[allow(unused_variables)]
 pub async fn with_exchange<V: crate::exchange::ExchangeVisitor>(id: &str, config: Option<crate::Value>, visitor: V) -> Option<V::Output> {
     match id {
         #[cfg(feature = "alpaca")]

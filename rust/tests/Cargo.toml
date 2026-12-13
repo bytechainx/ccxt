@@ -12,7 +12,8 @@ path = "src/main.rs"
 # Default-on: the transpiled base tests + per-exchange unified-method
 # tests need to be linked in for `--baseTests` and live `ti-rust <id>`
 # runs (which read `available_tests()` to find what to dispatch).
-# Disable with `--no-default-features` for incremental dev.
+# Venue selection is explicit (`--features core-venues`, `--features binance`,
+# or `--features all-venues`) so scoped CI / local runs never pull all 100+ venues.
 default = ["transpiled-tests", "exchange-tests"]
 # Enable the per-helper transpiled base tests (rust/tests/base/*.rs).
 transpiled-tests = []
@@ -20,17 +21,138 @@ transpiled-tests = []
 # These are what `ti-rust <id>` dispatches into for live mode (mirrors
 # Go's per-test-file `testFiles` map).
 exchange-tests = []
+# BEGIN GENERATED FEATURES (emitted by build/rustTranspiler.ts)
+alpaca = ["ccxt/alpaca", "ccxt-pro/alpaca"]
+apex = ["ccxt/apex", "ccxt-pro/apex"]
+aster = ["ccxt/aster", "ccxt-pro/aster"]
+backpack = ["ccxt/backpack", "ccxt-pro/backpack"]
+bequant = ["ccxt/bequant", "ccxt-pro/bequant"]
+bigone = ["ccxt/bigone"]
+binance = ["ccxt/binance", "ccxt-pro/binance"]
+binancecoinm = ["ccxt/binancecoinm", "ccxt-pro/binancecoinm"]
+binanceus = ["ccxt/binanceus", "ccxt-pro/binanceus"]
+binanceusdm = ["ccxt/binanceusdm", "ccxt-pro/binanceusdm"]
+bingx = ["ccxt/bingx", "ccxt-pro/bingx"]
+bit2c = ["ccxt/bit2c"]
+bit2me = ["ccxt/bit2me", "ccxt-pro/bit2me"]
+bitbank = ["ccxt/bitbank"]
+bitbns = ["ccxt/bitbns"]
+bitfinex = ["ccxt/bitfinex", "ccxt-pro/bitfinex"]
+bitflyer = ["ccxt/bitflyer"]
+bitget = ["ccxt/bitget", "ccxt-pro/bitget"]
+bithumb = ["ccxt/bithumb", "ccxt-pro/bithumb"]
+bitopro = ["ccxt/bitopro", "ccxt-pro/bitopro"]
+bitrue = ["ccxt/bitrue", "ccxt-pro/bitrue"]
+bitso = ["ccxt/bitso"]
+bitstamp = ["ccxt/bitstamp", "ccxt-pro/bitstamp"]
+bitteam = ["ccxt/bitteam"]
+bittrade = ["ccxt/bittrade", "ccxt-pro/bittrade"]
+bitvavo = ["ccxt/bitvavo", "ccxt-pro/bitvavo"]
+blockchaincom = ["ccxt/blockchaincom", "ccxt-pro/blockchaincom"]
+blofin = ["ccxt/blofin", "ccxt-pro/blofin"]
+btcbox = ["ccxt/btcbox"]
+btcmarkets = ["ccxt/btcmarkets"]
+btcturk = ["ccxt/btcturk"]
+btse = ["ccxt/btse"]
+bullish = ["ccxt/bullish", "ccxt-pro/bullish"]
+bybit = ["ccxt/bybit", "ccxt-pro/bybit"]
+bybiteu = ["ccxt/bybiteu", "ccxt-pro/bybiteu"]
+bybitid = ["ccxt/bybitid", "ccxt-pro/bybitid"]
+cex = ["ccxt/cex", "ccxt-pro/cex"]
+coinbase = ["ccxt/coinbase", "ccxt-pro/coinbase"]
+coinbaseexchange = ["ccxt/coinbaseexchange", "ccxt-pro/coinbaseexchange"]
+coinbaseinternational = ["ccxt/coinbaseinternational", "ccxt-pro/coinbaseinternational"]
+coincheck = ["ccxt/coincheck", "ccxt-pro/coincheck"]
+coinmate = ["ccxt/coinmate"]
+coinone = ["ccxt/coinone", "ccxt-pro/coinone"]
+coinsph = ["ccxt/coinsph"]
+coinspot = ["ccxt/coinspot"]
+cryptocom = ["ccxt/cryptocom", "ccxt-pro/cryptocom"]
+cryptomus = ["ccxt/cryptomus"]
+deepcoin = ["ccxt/deepcoin", "ccxt-pro/deepcoin"]
+delta = ["ccxt/delta"]
+deribit = ["ccxt/deribit", "ccxt-pro/deribit"]
+derive = ["ccxt/derive", "ccxt-pro/derive"]
+digifinex = ["ccxt/digifinex"]
+dydx = ["ccxt/dydx", "ccxt-pro/dydx"]
+extended = ["ccxt/extended", "ccxt-pro/extended"]
+fmfwio = ["ccxt/fmfwio"]
+foxbit = ["ccxt/foxbit"]
+gate = ["ccxt/gate", "ccxt-pro/gate"]
+gateeu = ["ccxt/gateeu", "ccxt-pro/gateeu"]
+gemini = ["ccxt/gemini", "ccxt-pro/gemini"]
+grvt = ["ccxt/grvt", "ccxt-pro/grvt"]
+hashkey = ["ccxt/hashkey", "ccxt-pro/hashkey"]
+hibachi = ["ccxt/hibachi"]
+hitbtc = ["ccxt/hitbtc", "ccxt-pro/hitbtc"]
+hollaex = ["ccxt/hollaex", "ccxt-pro/hollaex"]
+htx = ["ccxt/htx", "ccxt-pro/htx"]
+hyperliquid = ["ccxt/hyperliquid", "ccxt-pro/hyperliquid"]
+independentreserve = ["ccxt/independentreserve", "ccxt-pro/independentreserve"]
+indodax = ["ccxt/indodax"]
+interactivebrokers = ["ccxt/interactivebrokers", "ccxt-pro/interactivebrokers"]
+kraken = ["ccxt/kraken", "ccxt-pro/kraken"]
+krakenfutures = ["ccxt/krakenfutures", "ccxt-pro/krakenfutures"]
+kucoin = ["ccxt/kucoin", "ccxt-pro/kucoin"]
+kucoinfutures = ["ccxt/kucoinfutures", "ccxt-pro/kucoinfutures"]
+latoken = ["ccxt/latoken"]
+lbank = ["ccxt/lbank", "ccxt-pro/lbank"]
+lighter = ["ccxt/lighter", "ccxt-pro/lighter"]
+luno = ["ccxt/luno", "ccxt-pro/luno"]
+mercado = ["ccxt/mercado"]
+mexc = ["ccxt/mexc", "ccxt-pro/mexc"]
+modetrade = ["ccxt/modetrade", "ccxt-pro/modetrade"]
+mudrex = ["ccxt/mudrex", "ccxt-pro/mudrex"]
+myokx = ["ccxt/myokx", "ccxt-pro/myokx"]
+nado = ["ccxt/nado", "ccxt-pro/nado"]
+ndax = ["ccxt/ndax", "ccxt-pro/ndax"]
+okx = ["ccxt/okx", "ccxt-pro/okx"]
+okxus = ["ccxt/okxus", "ccxt-pro/okxus"]
+onetrading = ["ccxt/onetrading", "ccxt-pro/onetrading"]
+p2b = ["ccxt/p2b", "ccxt-pro/p2b"]
+pacifica = ["ccxt/pacifica", "ccxt-pro/pacifica"]
+paradex = ["ccxt/paradex", "ccxt-pro/paradex"]
+paymium = ["ccxt/paymium"]
+phemex = ["ccxt/phemex", "ccxt-pro/phemex"]
+poloniex = ["ccxt/poloniex", "ccxt-pro/poloniex"]
+polymarket = ["ccxt/polymarket", "ccxt-pro/polymarket"]
+revolutx = ["ccxt/revolutx"]
+tokocrypto = ["ccxt/tokocrypto"]
+toobit = ["ccxt/toobit", "ccxt-pro/toobit"]
+upbit = ["ccxt/upbit", "ccxt-pro/upbit"]
+weex = ["ccxt/weex", "ccxt-pro/weex"]
+whitebit = ["ccxt/whitebit", "ccxt-pro/whitebit"]
+woo = ["ccxt/woo", "ccxt-pro/woo"]
+woofipro = ["ccxt/woofipro", "ccxt-pro/woofipro"]
+xt = ["ccxt/xt", "ccxt-pro/xt"]
+zaif = ["ccxt/zaif"]
+zebpay = ["ccxt/zebpay"]
+prediction-binance = ["ccxt-prediction/binance"]
+prediction-hyperliquid = ["ccxt-prediction/hyperliquid"]
+prediction-kalshi = ["ccxt-prediction/kalshi"]
+prediction-limitless = ["ccxt-prediction/limitless"]
+prediction-myriad = ["ccxt-prediction/myriad"]
+prediction-opinion = ["ccxt-prediction/opinion"]
+prediction-polymarket = ["ccxt-prediction/polymarket"]
+prediction-predictfun = ["ccxt-prediction/predictfun"]
+prediction-sxbet = ["ccxt-prediction/sxbet"]
+core-venues = ["binance", "binancecoinm", "binanceus", "binanceusdm", "coinbase", "coinbaseexchange", "coinbaseinternational", "hyperliquid", "myokx", "okx", "okxus"]
+all-rest = ["alpaca", "apex", "aster", "backpack", "bequant", "bigone", "binance", "binancecoinm", "binanceus", "binanceusdm", "bingx", "bit2c", "bit2me", "bitbank", "bitbns", "bitfinex", "bitflyer", "bitget", "bithumb", "bitopro", "bitrue", "bitso", "bitstamp", "bitteam", "bittrade", "bitvavo", "blockchaincom", "blofin", "btcbox", "btcmarkets", "btcturk", "btse", "bullish", "bybit", "bybiteu", "bybitid", "cex", "coinbase", "coinbaseexchange", "coinbaseinternational", "coincheck", "coinmate", "coinone", "coinsph", "coinspot", "cryptocom", "cryptomus", "deepcoin", "delta", "deribit", "derive", "digifinex", "dydx", "extended", "fmfwio", "foxbit", "gate", "gateeu", "gemini", "grvt", "hashkey", "hibachi", "hitbtc", "hollaex", "htx", "hyperliquid", "independentreserve", "indodax", "interactivebrokers", "kraken", "krakenfutures", "kucoin", "kucoinfutures", "latoken", "lbank", "lighter", "luno", "mercado", "mexc", "modetrade", "mudrex", "myokx", "nado", "ndax", "okx", "okxus", "onetrading", "p2b", "pacifica", "paradex", "paymium", "phemex", "poloniex", "polymarket", "revolutx", "tokocrypto", "toobit", "upbit", "weex", "whitebit", "woo", "woofipro", "xt", "zaif", "zebpay"]
+all-pro = ["alpaca", "apex", "aster", "backpack", "bequant", "binance", "binancecoinm", "binanceus", "binanceusdm", "bingx", "bit2me", "bitfinex", "bitget", "bithumb", "bitopro", "bitrue", "bitstamp", "bittrade", "bitvavo", "blockchaincom", "blofin", "bullish", "bybit", "bybiteu", "bybitid", "cex", "coinbase", "coinbaseexchange", "coinbaseinternational", "coincheck", "coinone", "cryptocom", "deepcoin", "deribit", "derive", "dydx", "extended", "gate", "gateeu", "gemini", "grvt", "hashkey", "hitbtc", "hollaex", "htx", "hyperliquid", "independentreserve", "interactivebrokers", "kraken", "krakenfutures", "kucoin", "kucoinfutures", "lbank", "lighter", "luno", "mexc", "modetrade", "mudrex", "myokx", "nado", "ndax", "okx", "okxus", "onetrading", "p2b", "pacifica", "paradex", "phemex", "poloniex", "polymarket", "toobit", "upbit", "weex", "whitebit", "woo", "woofipro", "xt"]
+all-prediction = ["prediction-binance", "prediction-hyperliquid", "prediction-kalshi", "prediction-limitless", "prediction-myriad", "prediction-opinion", "prediction-polymarket", "prediction-predictfun", "prediction-sxbet"]
+all-venues = ["all-rest", "all-pro", "all-prediction"]
+# END GENERATED FEATURES
 
 [dependencies]
 # `ccxt` is the typed API crate; it re-exports the whole `ccxt-base` engine at
 # its root, so `ccxt::Value` / `ccxt::exchanges::…` / `ccxt::runtime::…` resolve
 # here alongside the typed `ccxt::Binance`. The WS venues live in `ccxt-pro`.
-ccxt = { path = "../ccxt" }
-ccxt-pro = { path = "../ccxt-pro" }
+ccxt = { path = "../ccxt", default-features = false }
+ccxt-pro = { path = "../ccxt-pro", default-features = false }
 # `generated_cores.rs` registers the prediction Cores too (`ccxt::prediction::*`);
-# those are behind `ccxt-base/prediction-<id>` features, which only this crate's
-# `all` default enables when ccxt_tests is built on its own (`-p ccxt_tests`).
-ccxt-prediction = { path = "../ccxt-prediction" }
+# those are behind `ccxt-base/prediction-<id>` features, enabled explicitly via
+# `prediction-<id>` or `all-venues`.
+ccxt-prediction = { path = "../ccxt-prediction", default-features = false }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 futures = "0.3"

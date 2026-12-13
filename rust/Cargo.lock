@@ -115,6 +115,10 @@ name = "ccxt-base"
 version = "4.5.96"
 dependencies = [
  "ccxt-common",
+ "ccxt-venue-binance",
+ "ccxt-venue-coinbase",
+ "ccxt-venue-hyperliquid",
+ "ccxt-venue-okx",
  "futures",
  "indexmap",
  "serde_json",
@@ -165,6 +169,42 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-tungstenite",
+]
+
+[[package]]
+name = "ccxt-venue-binance"
+version = "4.5.96"
+dependencies = [
+ "ccxt-common",
+ "futures",
+ "indexmap",
+]
+
+[[package]]
+name = "ccxt-venue-coinbase"
+version = "4.5.96"
+dependencies = [
+ "ccxt-common",
+ "futures",
+ "indexmap",
+]
+
+[[package]]
+name = "ccxt-venue-hyperliquid"
+version = "4.5.96"
+dependencies = [
+ "ccxt-common",
+ "futures",
+ "indexmap",
+]
+
+[[package]]
+name = "ccxt-venue-okx"
+version = "4.5.96"
+dependencies = [
+ "ccxt-common",
+ "futures",
+ "indexmap",
 ]
 
 [[package]]

@@ -10,6 +10,13 @@ import ansi from 'ansicolor';
 import { isMainEntry } from "./transpile.js";
 import errorHierarchy from '../js/src/base/errorHierarchy.js';
 import { isTsIndexSource, readTsIndexSource } from './csharp-local-types.js';
+import {
+    CORE_VENUE_CRATES,
+    CORE_VENUE_CRATE_BY_ID,
+    syncCargoFeatures,
+    syncCoreVenueModFiles,
+    syncTestCoreRegistry,
+} from './utils/rust-registries.mjs';
 
 // ---- final-text passes over the emitted Rust (run in the order the pipelines below set) ----
 
@@ -4066,6 +4073,7 @@ const BASE_METHODS_FILE      = `${RUST_CORE}/exchange_generated.rs`;
 const PREDICTION_BASE_FILE   = `${RUST_CORE}/prediction_exchange_generated.rs`;
 const ERRORS_FILE            = `${RUST_CORE}/exchange_errors.rs`;
 const EXCHANGES_FOLDER       = `${RUST_BASE}/exchanges`;
+export { CORE_VENUE_CRATES };
 // The transpiled per-venue WS exchanges live in their own crate (`ccxt-pro`)
 // so each `rustc` invocation stays under the CI runner's memory ceiling. The
 // hand-written pro infra (cache / order_book / ws_client) stays in `ccxt`
@@ -9981,6 +9989,7 @@ impl std::ops::DerefMut for ${coreName} {
         for (const n of ids) L.push(gate(n), `pub use ${n}::${capitalize(n)};`);
         L.push('',
             '/// Build the venue named `id` and run `visitor` on it; `None` for an id not compiled in.',
+            '#[allow(unused_variables)]',
             `pub async fn with_exchange<V: ${visitor}>(id: &str, config: Option<crate::Value>, visitor: V) -> Option<V::Output> {`,
             '    match id {');
         for (const n of ids) L.push(`        ${gate(n)}`, `        ${JSON.stringify(n)} => Some(visitor.visit(${n}::${capitalize(n)}::new(config)).await),`);
@@ -10027,64 +10036,19 @@ impl std::ops::DerefMut for ${coreName} {
     }
 
     /**
-     * One cargo feature per exchange in each crate, so a consumer compiles only the venues it uses:
-     * ccxt-base `<id>` (a derived venue pulls its parent) and `prediction-<id>`; ccxt / ccxt-prediction /
-     * ccxt-pro forward to the engine feature, a pro venue also to its pro parent.
+     * One cargo feature per exchange in each crate — delegated to the zero-dep
+     * `build/utils/rust-registries.mjs` single source of truth.
      */
     writeCargoFeatures() {
-        const restIds = this.transpiledIds(EXCHANGES_FOLDER);
-        const restParents = this.exchangeParents(EXCHANGES_FOLDER, 'exchanges');
-        const predictionIds = this.transpiledIds(PREDICTION_EXCHANGES_FOLDER);
-        const proIds = this.transpiledIds(EXCHANGES_WS_FOLDER);
-        const proParents = this.exchangeParents(EXCHANGES_WS_FOLDER, 'pro');
-        const list = (ids: string[]) => `[${ids.map(i => JSON.stringify(i)).join(', ')}]`;
-        const base: string[] = restIds.map(id => `${id} = ${restParents.has(id) ? list([restParents.get(id)]) : '[]'}`);
-        for (const id of predictionIds) base.push(`${rustFeatureName(id, true)} = []`);
-        base.push(`all-exchanges = ${list(restIds)}`);
-        base.push(`all-prediction = ${list(predictionIds.map(id => rustFeatureName(id, true)))}`);
-        this.replaceGeneratedFeatures('./rust/ccxt-base/Cargo.toml', base);
-        const rest = restIds.map(id => `${id} = ${list([`ccxt-base/${id}`])}`);
-        rest.push(`all = ${list(restIds)}`);
-        this.replaceGeneratedFeatures('./rust/ccxt/Cargo.toml', rest);
-        const prediction = predictionIds.map(id => `${id} = ${list([`ccxt-base/${rustFeatureName(id, true)}`])}`);
-        prediction.push(`all = ${list(predictionIds)}`);
-        this.replaceGeneratedFeatures('./rust/ccxt-prediction/Cargo.toml', prediction);
-        const pro = proIds.map(id => {
-            const parent = proParents.get(id);
-            return `${id} = ${list(parent && parent !== id ? [`ccxt-base/${id}`, parent] : [`ccxt-base/${id}`])}`;
-        });
-        pro.push(`all = ${list(proIds)}`);
-        this.replaceGeneratedFeatures('./rust/ccxt-pro/Cargo.toml', pro);
+        syncCargoFeatures(process.cwd());
     }
 
     /**
-     * `rust/tests/src/generated_cores.rs`: every exchange the test harness can dispatch to, plus the
-     * `for_each_core!` / `for_each_ws_core!` / `for_each_prediction_core!` macros it walks. A prediction
-     * venue is aliased `Pred<Id>`, a pro venue `Ws<Id>`; a prediction-only venue is also imported bare.
+     * `rust/tests/src/generated_cores.rs` — feature-gated test core registry,
+     * delegated to `build/utils/rust-registries.mjs`.
      */
     writeTestCoreRegistry() {
-        const rest = this.transpiledIds(EXCHANGES_FOLDER);
-        const pro = this.transpiledIds(EXCHANGES_WS_FOLDER);
-        const pred = this.transpiledIds(PREDICTION_EXCHANGES_FOLDER);
-        const predOnly = pred.filter(id => !rest.includes(id));
-        const L: string[] = [
-            ...this.createGeneratedHeader(),
-            '#![allow(unused_imports)]',
-            '',
-            'pub(crate) use ccxt::exchanges::{',
-            ...rest.map(id => `    ${id}::${capitalize(id)},`),
-            '};',
-            '',
-        ];
-        if (predOnly.length) L.push('pub(crate) use ccxt::prediction::{', ...predOnly.map(id => `    ${id}::${capitalize(id)},`), '};', '');
-        for (const id of pred) L.push(`pub(crate) use ccxt::prediction::${id}::${capitalize(id)} as Pred${capitalize(id)};`);
-        if (pred.length) L.push('');
-        if (pro.length) L.push('pub(crate) use ccxt_pro::pro::{', ...pro.map(id => `    ${id}::${capitalize(id)} as Ws${capitalize(id)},`), '};', '');
-        const macro = (name: string, rows: string[]) => [`macro_rules! ${name} {`, '    ($cb:ident) => {', ...rows, '    };', '}', `pub(crate) use ${name};`, ''];
-        L.push(...macro('for_each_core', [...rest, ...predOnly].sort().map(id => `        $cb!(${id}, ${capitalize(id)});`)));
-        L.push(...macro('for_each_ws_core', pro.map(id => `        $cb!(${id}, Ws${capitalize(id)});`)));
-        L.push(...macro('for_each_prediction_core', pred.map(id => `        $cb!(${id}, Pred${capitalize(id)});`)));
-        overwriteFileAndFolder('./rust/tests/src/generated_cores.rs', L.join('\n'));
+        syncTestCoreRegistry(process.cwd());
     }
 
     /** Cargo features + test registry, both read from the exchange files on disk. */
@@ -10154,12 +10118,24 @@ impl std::ops::DerefMut for ${coreName} {
         // Cargo.toml by `writeCargoFeatures` (rustFeatureName is the shared
         // naming rule).
         const isPredictionFolder = folder === PREDICTION_EXCHANGES_FOLDER;
+        const isRestFolder = folder === EXCHANGES_FOLDER;
         for (const n of baseNames) {
             const gate = `#[cfg(feature = "${rustFeatureName(n, isPredictionFolder)}")]\n`;
-            lines.push(`${gate}pub mod ${n};`);
-            if (fs.existsSync(`${folder}/${n}_api.rs`)) {
-                lines.push(`${gate}pub mod ${n}_api;`);
+            const ext = isRestFolder ? CORE_VENUE_CRATE_BY_ID.get(n) : undefined;
+            if (ext) {
+                lines.push(`${gate}pub use ${ext.rustName}::exchanges::${n};`);
+                if (fs.existsSync(`${folder}/${n}_api.rs`)) {
+                    lines.push(`${gate}pub use ${ext.rustName}::exchanges::${n}_api;`);
+                }
+            } else {
+                lines.push(`${gate}pub mod ${n};`);
+                if (fs.existsSync(`${folder}/${n}_api.rs`)) {
+                    lines.push(`${gate}pub mod ${n}_api;`);
+                }
             }
+        }
+        if (isRestFolder) {
+            syncCoreVenueModFiles(process.cwd(), baseNames);
         }
         if (folder === EXCHANGES_FOLDER || isPredictionFolder) {
             lines.push('');

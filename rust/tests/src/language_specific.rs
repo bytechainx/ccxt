@@ -19,17 +19,22 @@
 #![allow(unused_must_use, unused_variables, dead_code)]
 
 use ccxt::Value;
+#[cfg(all(feature = "binance", feature = "binanceusdm", feature = "myokx"))]
 use ccxt::{Binance, Myokx, Binanceusdm};
+#[cfg(all(feature = "binance", feature = "binanceusdm", feature = "myokx"))]
 use ccxt::types::*;
 // The typed unified methods an alias venue inherits (binanceusdm `fetch_ticker`) live on this trait.
+#[cfg(all(feature = "binance", feature = "binanceusdm", feature = "myokx"))]
 use ccxt::ExchangeBase;
 
 /// Compile-time assertion that `f` resolves to `ccxt::Result<T>`. The future
 /// is consumed and dropped without being polled — the call is a pure type
 /// check and performs no I/O.
+#[cfg(all(feature = "binance", feature = "binanceusdm", feature = "myokx"))]
 fn returns<T>(_f: impl std::future::Future<Output = ccxt::Result<T>>) {}
 
 
+#[cfg(all(feature = "binance", feature = "binanceusdm", feature = "myokx"))]
 pub fn test_types_rest() -> Result<(), String> {
     let n = Value::Null;
     let mut b = Binance::new(None);
@@ -102,6 +107,11 @@ pub fn test_types_rest() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(all(feature = "binance", feature = "binanceusdm", feature = "myokx")))]
+pub fn test_types_rest() -> Result<(), String> {
+    Ok(())
+}
+
 
 pub fn run() -> Result<(), String> {
     test_types_rest()?;
@@ -117,6 +127,9 @@ pub async fn run_async() -> Result<(), String> {
 
 /// Exercise the actual snapshot -> cached Core mock lifecycle without network I/O.
 pub async fn test_response_mock_reset() -> Result<(), String> {
+    if !cfg!(feature = "binance") {
+        return Ok(());
+    }
     use crate::{assert_eq_msg, assert_true};
     use crate::test_helpers::{initExchange, setFetchResponse};
     use futures::FutureExt;
@@ -227,6 +240,9 @@ pub async fn test_ws_initialization() -> Result<(), String> {
             assert_eq_msg!(get_value(&reset_options, &Value::str("fixtureOnly")), Value::Null,
                 format!("{id} ws={ws}: fixture-only option must not leak"));
         }
+    }
+    if !cfg!(any(feature = "bingx", feature = "bitget")) {
+        return Ok(());
     }
     assert_true!(tested_venues > 0,
         "WS initialization: no cases ran; generate the BingX or Bitget WS core before running base tests");

@@ -14,7 +14,7 @@ All of them are async and expect a Tokio runtime.
 
 ```toml
 [dependencies]
-ccxt = "4"
+ccxt = { version = "4", default-features = false, features = ["binance"] }
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -28,10 +28,12 @@ let ticker = exchange.fetch_ticker("BTC/USDT", Params::none()).await?;
 
 ## Compile only the exchanges you use
 
-Every exchange is a cargo feature named after its id, and the default feature set (`all`)
-compiles all of them. That is heavy: a fresh debug build of a crate depending on `ccxt` with
-defaults needs about 19 GB of RAM and several minutes, a release build about 50 GB. Turn the
-defaults off and list what you use:
+Every exchange is a cargo feature named after its id, and `default = []` is enforced across
+`ccxt`, `ccxt-pro`, `ccxt-prediction`, `ccxt-base`, and the split core venue crates under
+`rust/venues/` (`ccxt-venue-binance`, `ccxt-venue-okx`, `ccxt-venue-hyperliquid`,
+`ccxt-venue-coinbase`). Consumers must list the venues they need explicitly (or opt into
+`features = ["core-venues"]` for the four split core families, or `["all"]` only when full
+surface compilation is explicitly required):
 
 ```toml
 [dependencies]
@@ -60,7 +62,9 @@ Rules of thumb:
 rust/
   ccxt-common/      hand-written runtime: value.rs, runtime.rs, exchange.rs, types.rs, params.rs
                     + generated exchange_generated.rs / prediction_exchange_generated.rs
-  ccxt-base/        generated exchanges/<id>.rs, <id>_api.rs, prediction/<id>.rs
+  venues/           split core REST venue family crates (`binance`, `okx`, `hyperliquid`, `coinbase`)
+                    compiled in parallel and cached independently via `#[path]`
+  ccxt-base/        facade + long-tail generated exchanges/<id>.rs, <id>_api.rs, prediction/<id>.rs
   ccxt/             REST crate — re-exports ccxt-base (lib.rs only)
   ccxt-pro/         WebSocket venues — generated pro/<id>.rs
   ccxt-prediction/  prediction crate — re-exports ccxt-base::prediction (lib.rs only)

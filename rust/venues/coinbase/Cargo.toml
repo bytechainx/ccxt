@@ -1,0 +1,26 @@
+[package]
+name = "ccxt-venue-coinbase"
+version = "4.5.96"
+edition = "2021"
+description = "CCXT – Coinbase REST venue family crate (coinbase, coinbaseexchange, coinbaseinternational)"
+license = "MIT"
+repository = "https://github.com/ccxt/ccxt"
+homepage = "https://ccxt.com"
+
+[lib]
+name = "ccxt_venue_coinbase"
+path = "src/lib.rs"
+
+[features]
+default = []
+# BEGIN GENERATED FEATURES (emitted by build/rustTranspiler.ts)
+coinbase = []
+coinbaseexchange = []
+coinbaseinternational = []
+all = ["coinbase", "coinbaseexchange", "coinbaseinternational"]
+# END GENERATED FEATURES
+
+[dependencies]
+ccxt-common = { path = "../../ccxt-common", version = "4.5.96", features = ["engine"] }
+indexmap = { version = "2", features = ["serde"] }
+futures = "0.3"
