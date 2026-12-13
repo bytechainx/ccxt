@@ -2,7 +2,7 @@
 # 统一使用内网不可变 sha256 镜像与中央治理模板 governance.yml；禁止启用 GitHub Actions。
 include:
   - project: "xhyperium/workspace"
-    ref: "914410e82f7db4c036dca3faa14bf7652e73d29b"
+    ref: "4ac0970ffb10b1b5b5208c9cad3f3c551ed0401f"
     file:
       - "/.gitlab/ci/templates/governance.yml"
 
