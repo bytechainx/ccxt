@@ -1,9 +1,10 @@
-//! [INPUT]: 依赖 sha2 的 SHA-256 与标准库 UTF-8 校验，以及既有 serde_json 投影
-//! [OUTPUT]: 提供解码前回调、载荷视图、纯 Rust RFC 8259 无损 JSON 词素提取与错误类型
+//! [INPUT]: 依赖 reqwest 的 HTTP 头字段值、sha2 的 SHA-256、标准库 UTF-8 校验与既有 serde_json 投影
+//! [OUTPUT]: 提供 REST wire 与 JSON 解码前回调、载荷视图、纯 Rust RFC 8259 无损 JSON 词素提取与错误类型
 //! [POS]: REST 与 WS 共用的原始载荷接口，零新增生产依赖或全局 serde_json feature 污染
 //! [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 use crate::Value;
+use reqwest::header::HeaderValue;
 use sha2::{Digest, Sha256};
 use std::{borrow::Cow, fmt, str::Utf8Error, sync::Arc};
 
@@ -37,7 +38,7 @@ impl std::error::Error for RawJsonError {}
 /// 接收的应用层载荷类型。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RawResponseKind {
-    /// HTTP 响应体。HTTP Content-Encoding 由传输层解码。
+    /// HTTP 响应体。回调的注册方法决定收据对应解压前还是解压后的正文。
     Rest { status: u16 },
     /// WebSocket 文本消息。
     WebSocketText,
@@ -45,35 +46,58 @@ pub enum RawResponseKind {
     WebSocketBinary,
 }
 
-/// 在 JSON 解码前同步调用。载荷仅在调用期间有效，跨调用保存时需复制字节。
+/// 同步接收原始载荷。字节和元数据仅在调用期间有效，跨调用保存时需复制。
 /// 回调 panic 会阻断响应。REST 传播 panic，WS 关闭连接并向等待者报告错误。
 pub type RawResponseHook = Arc<dyn for<'a> Fn(RawResponseKind, RawPayload<'a>) + Send + Sync>;
 
 pub(crate) fn emit_raw_response(hook: &RawResponseHook, kind: RawResponseKind, bytes: &[u8]) {
-    hook(kind, RawPayload::new(bytes));
+    RawPayload::new(bytes).emit(hook, kind);
 }
 
-/// 原始载荷借用视图，保留整个应用层消息的字节。
+/// 原始载荷借用视图，保留所在接收边界的完整字节。
 #[derive(Clone, Copy, Debug)]
-pub struct RawPayload<'a>(&'a [u8]);
+pub struct RawPayload<'a> {
+    bytes: &'a [u8],
+    content_encoding: &'a [HeaderValue],
+}
 
 impl<'a> RawPayload<'a> {
     /// 从传输层或离线归档取得原始字节。
     pub fn new(bytes: &'a [u8]) -> Self {
-        Self(bytes)
+        Self {
+            bytes,
+            content_encoding: &[],
+        }
+    }
+
+    pub(crate) fn rest(bytes: &'a [u8], content_encoding: &'a [HeaderValue]) -> Self {
+        Self {
+            bytes,
+            content_encoding,
+        }
+    }
+
+    pub(crate) fn emit(self, hook: &RawResponseHook, kind: RawResponseKind) {
+        hook(kind, self);
     }
 
     pub fn bytes(self) -> &'a [u8] {
-        self.0
+        self.bytes
+    }
+
+    /// 按收到的顺序返回 HTTP `Content-Encoding` 的原始字段值字节。
+    /// REST 解压后的收据也保留原值。没有 HTTP 编码元数据时返回空迭代器。
+    pub fn content_encoding(self) -> impl Iterator<Item = &'a [u8]> {
+        self.content_encoding.iter().map(HeaderValue::as_bytes)
     }
 
     /// 严格读取 UTF-8，保留无效 UTF-8 的错误信息。
     pub fn as_utf8(self) -> Result<&'a str, Utf8Error> {
-        std::str::from_utf8(self.0)
+        std::str::from_utf8(self.bytes)
     }
 
     pub fn sha256(self) -> [u8; 32] {
-        Sha256::digest(self.0).into()
+        Sha256::digest(self.bytes).into()
     }
 
     /// 校验 RFC 8259 JSON 并借用原文切片。

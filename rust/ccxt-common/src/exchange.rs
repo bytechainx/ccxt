@@ -22,14 +22,14 @@
 #![allow(non_snake_case)]
 
 use indexmap::IndexMap as HashMap;
-use std::sync::Arc;
+use reqwest::header::{HeaderValue, ACCEPT_ENCODING, CONTENT_ENCODING, RANGE};
+use std::{borrow::Cow, io::Read, sync::Arc};
 use hmac::{Hmac, Mac};
 use sha2::{Sha256, Sha384, Sha512, Digest as Sha2Digest};
 use sha1::Sha1;
 use md5::Md5;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use crate::{Value, ExchangeError, Result};
-use crate::raw_payload::emit_raw_response;
 pub use crate::raw_payload::{RawPayload, RawResponseHook, RawResponseKind};
 
 
@@ -92,6 +92,7 @@ pub struct ThrottleHandle {
     tx: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<ThrottleJob>>,
     rest_send_hook: Option<RestSendHook>,
     raw_response_hook: Option<RawResponseHook>,
+    raw_rest_wire_hook: Option<RawResponseHook>,
     raw_ws_hook: Option<crate::pro::ws_client::RawWsHook>,
 }
 
@@ -109,6 +110,7 @@ impl Default for ThrottleHandle {
             tx: std::sync::OnceLock::new(),
             rest_send_hook: None,
             raw_response_hook: None,
+            raw_rest_wire_hook: None,
             raw_ws_hook: None,
         }
     }
@@ -170,6 +172,130 @@ pub(crate) fn decode_rest_body(bytes: &[u8]) -> String {
     String::from_utf8_lossy(stripped).into_owned()
 }
 
+// Binance Spot exchangeInfo is about 17 MiB decoded. Leave headroom while
+// bounding the cumulative output of every gzip member in one response.
+const MAX_REST_GZIP_BYTES: usize = 64 * 1024 * 1024;
+
+fn rest_body_is_gzip(content_encoding: &[HeaderValue]) -> Result<bool> {
+    let mut gzip = false;
+    for header in content_encoding {
+        let value = header
+            .to_str()
+            .map_err(|_| ExchangeError::new("BadResponse", "invalid HTTP Content-Encoding"))?;
+        for coding in value.split(',').map(str::trim) {
+            if coding.is_empty() || coding.eq_ignore_ascii_case("identity") {
+                continue;
+            }
+            if gzip
+                || !(coding.eq_ignore_ascii_case("gzip") || coding.eq_ignore_ascii_case("x-gzip"))
+            {
+                return Err(ExchangeError::new(
+                    "BadResponse",
+                    "unsupported HTTP Content-Encoding",
+                ));
+            }
+            gzip = true;
+        }
+    }
+    Ok(gzip)
+}
+
+fn decode_rest_gzip(wire: &[u8], limit: usize) -> Result<Vec<u8>> {
+    let mut decoder = flate2::bufread::MultiGzDecoder::new(wire);
+    let mut decoded = Vec::new();
+    let mut buffer = [0; 16 * 1024];
+    loop {
+        let remaining = limit - decoded.len();
+        // Leave room in the stack buffer for one probe byte to distinguish
+        // overflow from exact fit while still validating trailers at the limit.
+        let read_limit = buffer.len().min(remaining.saturating_add(1));
+        let count = decoder
+            .read(&mut buffer[..read_limit])
+            .map_err(|_| ExchangeError::new("BadResponse", "invalid gzip response body"))?;
+        if count == 0 {
+            return Ok(decoded);
+        }
+        if count > remaining {
+            return Err(ExchangeError::new(
+                "BadResponse",
+                format!("gzip response exceeds {limit} decoded bytes"),
+            ));
+        }
+        let new_len = decoded.len() + count;
+        if new_len > decoded.capacity() {
+            // Grow geometrically to avoid repeated copies, capped even when
+            // the remaining budget is smaller than the next growth step.
+            let capacity = decoded.capacity().saturating_mul(2).max(new_len).min(limit);
+            decoded
+                .try_reserve_exact(capacity - decoded.len())
+                .map_err(|error| {
+                    ExchangeError::new(
+                        "BadResponse",
+                        format!("cannot allocate decoded gzip response: {error}"),
+                    )
+                })?;
+        }
+        decoded.extend_from_slice(&buffer[..count]);
+    }
+}
+
+#[cfg(test)]
+mod rest_gzip_tests {
+    use super::decode_rest_gzip;
+    use flate2::{write::GzEncoder, Compression};
+    use std::io::Write;
+
+    fn gzip(bytes: &[u8]) -> Vec<u8> {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    #[test]
+    fn gzip_accepts_exact_fit_across_members_without_exceeding_capacity() {
+        let left = vec![b'a'; 20 * 1024];
+        let right = vec![b'b'; 15 * 1024 + 1];
+        let wire = [gzip(&left), gzip(&right)].concat();
+        let limit = left.len() + right.len();
+        let decoded = decode_rest_gzip(&wire, limit).unwrap();
+        assert_eq!(decoded, [left, right].concat());
+        assert_eq!(decoded.capacity(), limit);
+    }
+
+    #[test]
+    fn gzip_validates_crc_and_rejects_trailing_garbage_at_exact_fit() {
+        let body = b"exact fit";
+        let wire = gzip(body);
+        let mut bad_crc = wire.clone();
+        let crc_offset = bad_crc.len() - 8;
+        bad_crc[crc_offset] ^= 1;
+        let trailing_garbage = [wire.as_slice(), b"garbage"].concat();
+        for wire in [bad_crc, trailing_garbage] {
+            let error = decode_rest_gzip(&wire, body.len()).unwrap_err();
+            assert_eq!(error.kind, "BadResponse");
+            assert_eq!(error.message, "invalid gzip response body");
+        }
+    }
+
+    #[test]
+    fn gzip_rejects_the_first_byte_over_the_limit_before_trailer_validation() {
+        let body = b"limit+1";
+        let wire = gzip(body);
+        let mut bad_crc = wire.clone();
+        let crc_offset = bad_crc.len() - 8;
+        bad_crc[crc_offset] ^= 1;
+        let limit = body.len() - 1;
+        for wire in [wire, bad_crc] {
+            let error = decode_rest_gzip(&wire, limit).unwrap_err();
+            assert_eq!(error.kind, "BadResponse");
+            assert_eq!(
+                error.message,
+                format!("gzip response exceeds {limit} decoded bytes")
+            );
+        }
+    }
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -178,6 +304,9 @@ fn now_ms() -> i64 {
 }
 
 pub struct Internals {
+    /// Cached HTTP transport. A custom client must disable transparent gzip,
+    /// Brotli, deflate and Zstandard decoding so REST can record the wire bytes
+    /// and enforce the gzip decoded-size limit before handing off the body.
     pub http_client:    Option<reqwest::Client>,
     /// `validateServerSsl` the cached `http_client` was built with, so a later flip rebuilds it.
     pub http_client_validates_ssl: bool,
@@ -477,6 +606,8 @@ pub struct Exchange {
     pub last_request_headers:    Value,
     pub last_request_body:       Value,
     pub last_http_response:      Value,
+    /// Received HTTP headers, including the original `Content-Encoding` and
+    /// compressed `Content-Length` when supplied, even after REST gzip decoding.
     pub last_response_headers:   Value,
     /// Canned HTTP response for static *response* tests — when set,
     /// `fetch_typed` returns it without hitting the network so the
@@ -1064,11 +1195,12 @@ impl Exchange {
         if self.internals.http_client.is_none() {
             let mut b = reqwest::Client::builder()
                 .timeout(std::time::Duration::from_millis(self.timeout_ms()))
-                // Transparent gzip: many exchanges return large JSON payloads
-                // (binance spot exchangeInfo is ~17 MB raw vs ~0.3 MB gzipped).
-                // Other CCXT langs request gzip by default; without this rust
-                // downloads the full uncompressed body, dominating load time.
-                .gzip(true);
+                // Keep content codings intact until the wire hook has run,
+                // including when downstream crates enable reqwest features.
+                .no_gzip()
+                .no_brotli()
+                .no_deflate()
+                .no_zstd();
             if self.internals.throttle.rest_send_hook.is_some() {
                 // Redirects and transport retries would bypass per-request admission.
                 b = b.redirect(reqwest::redirect::Policy::none())
@@ -1506,10 +1638,18 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
         crate::pro::ws_client::RawWsHook::set_queue_limit(&mut self.internals.throttle.raw_ws_hook, limit);
     }
 
-    /// 为当前实例安装或清除 REST 与 WebSocket 解码前回调。
+    /// 为当前实例安装或清除 JSON 解码前回调。REST 回调收到经过 HTTP 解压的正文。
     /// 构造时默认关闭。克隆实例需要各自安装回调。
     fn set_raw_response_hook(&mut self, hook: Option<RawResponseHook>) {
         self.internals.throttle.set_raw_response_hook(hook);
+    }
+
+    /// 为当前实例安装或清除 REST 解压前回调。回调同步收到 HTTP 分帧移除后的正文，
+    /// 无论 gzip 解压能否成功。调用方可独立安装 JSON 解码前回调以获得解压后收据。
+    /// 两份收据均可通过 [`RawPayload::content_encoding`] 访问原始编码字段。
+    /// 自定义 `reqwest::Client` 也需关闭透明解压，以保留 wire 正文和编码字段。
+    fn set_raw_rest_wire_hook(&mut self, hook: Option<RawResponseHook>) {
+        self.internals.throttle.raw_rest_wire_hook = hook;
     }
 
     fn fetch(&mut self, url: Value, optional_args: &[Value]) -> impl ::std::future::Future<Output = Value> + Send { async move {
@@ -1860,10 +2000,14 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
             }
         }
         if let Some(b) = body                 { req = req.body(b); }
+        let mut request = req.build()?;
+        let is_head = request.method() == reqwest::Method::HEAD;
+        if !request.headers().contains_key(ACCEPT_ENCODING) && !request.headers().contains_key(RANGE) {
+            request.headers_mut().insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
+        }
         let __http_t0 = std::time::Instant::now();
         let send_hook = self.internals.throttle.rest_send_hook.as_ref();
         let guarded = send_hook.is_some();
-        let request = req.build()?;
         if let Some(admit) = send_hook {
             admit(&request)?;
         }
@@ -1884,9 +2028,29 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
         }
         let response_headers_value = Value::Map(response_headers.into_iter().collect());
         self.last_response_headers = response_headers_value.clone();
-        let body = resp.bytes().await?;
+        let content_encoding: Vec<_> = resp
+            .headers()
+            .get_all(CONTENT_ENCODING)
+            .iter()
+            .cloned()
+            .collect();
+        let wire = resp.bytes().await?;
+        let kind = RawResponseKind::Rest { status };
+        if let Some(hook) = &self.internals.throttle.raw_rest_wire_hook {
+            RawPayload::rest(&wire, &content_encoding).emit(hook, kind);
+        }
+        let empty_by_method_or_status = wire.is_empty()
+            && (is_head || matches!(status, 100..=199 | 204 | 205 | 304));
+        let gzip = !empty_by_method_or_status && rest_body_is_gzip(&content_encoding)?;
+        // Proxies can attach gzip to an empty HTTP error. Preserve status-based classification.
+        let empty_http_error = wire.is_empty() && matches!(status, 400..=599);
+        let body = if gzip && !empty_http_error {
+            Cow::Owned(decode_rest_gzip(&wire, MAX_REST_GZIP_BYTES)?)
+        } else {
+            Cow::Borrowed(wire.as_ref())
+        };
         if let Some(hook) = self.internals.throttle.raw_response_hook() {
-            emit_raw_response(hook, RawResponseKind::Rest { status }, &body);
+            RawPayload::rest(&body, &content_encoding).emit(hook, kind);
         }
         let text = decode_rest_body(&body);
         timings_add(0, __http_t0.elapsed().as_nanos() as u64, 0);
