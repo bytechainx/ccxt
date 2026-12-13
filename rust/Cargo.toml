@@ -1,5 +1,30 @@
 [workspace]
-members = ["ccxt-common", "ccxt-base", "ccxt", "ccxt-pro", "ccxt-prediction", "tests"]
+members = [
+    "ccxt-common",
+    "venues/binance",
+    "venues/okx",
+    "venues/hyperliquid",
+    "venues/coinbase",
+    "ccxt-base",
+    "ccxt",
+    "ccxt-pro",
+    "ccxt-prediction",
+    "tests",
+]
+# Exclude `tests` (`ccxt_tests` / `ti-rust`) from default workspace builds so bare
+# `cargo check` / `cargo build` stays on explicit-feature library surfaces instead of
+# compiling the test harness and all generated venues.
+default-members = [
+    "ccxt-common",
+    "venues/binance",
+    "venues/okx",
+    "venues/hyperliquid",
+    "venues/coinbase",
+    "ccxt-base",
+    "ccxt",
+    "ccxt-pro",
+    "ccxt-prediction",
+]
 resolver = "2"
 
 # Keep debug symbols in release so `sample`/`perf`/Instruments can attribute

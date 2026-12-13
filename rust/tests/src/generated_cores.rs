@@ -3,325 +3,627 @@
 
 #![allow(unused_imports)]
 
-pub(crate) use ccxt::exchanges::{
-    alpaca::Alpaca,
-    apex::Apex,
-    aster::Aster,
-    backpack::Backpack,
-    bequant::Bequant,
-    bigone::Bigone,
-    binance::Binance,
-    binancecoinm::Binancecoinm,
-    binanceus::Binanceus,
-    binanceusdm::Binanceusdm,
-    bingx::Bingx,
-    bit2c::Bit2c,
-    bit2me::Bit2me,
-    bitbank::Bitbank,
-    bitbns::Bitbns,
-    bitfinex::Bitfinex,
-    bitflyer::Bitflyer,
-    bitget::Bitget,
-    bithumb::Bithumb,
-    bitopro::Bitopro,
-    bitrue::Bitrue,
-    bitso::Bitso,
-    bitstamp::Bitstamp,
-    bitteam::Bitteam,
-    bittrade::Bittrade,
-    bitvavo::Bitvavo,
-    blockchaincom::Blockchaincom,
-    blofin::Blofin,
-    btcbox::Btcbox,
-    btcmarkets::Btcmarkets,
-    btcturk::Btcturk,
-    btse::Btse,
-    bullish::Bullish,
-    bybit::Bybit,
-    bybiteu::Bybiteu,
-    bybitid::Bybitid,
-    cex::Cex,
-    coinbase::Coinbase,
-    coinbaseexchange::Coinbaseexchange,
-    coinbaseinternational::Coinbaseinternational,
-    coincheck::Coincheck,
-    coinmate::Coinmate,
-    coinone::Coinone,
-    coinsph::Coinsph,
-    coinspot::Coinspot,
-    cryptocom::Cryptocom,
-    cryptomus::Cryptomus,
-    deepcoin::Deepcoin,
-    delta::Delta,
-    deribit::Deribit,
-    derive::Derive,
-    digifinex::Digifinex,
-    dydx::Dydx,
-    extended::Extended,
-    fmfwio::Fmfwio,
-    foxbit::Foxbit,
-    gate::Gate,
-    gateeu::Gateeu,
-    gemini::Gemini,
-    grvt::Grvt,
-    hashkey::Hashkey,
-    hibachi::Hibachi,
-    hitbtc::Hitbtc,
-    hollaex::Hollaex,
-    htx::Htx,
-    hyperliquid::Hyperliquid,
-    independentreserve::Independentreserve,
-    indodax::Indodax,
-    interactivebrokers::Interactivebrokers,
-    kraken::Kraken,
-    krakenfutures::Krakenfutures,
-    kucoin::Kucoin,
-    kucoinfutures::Kucoinfutures,
-    latoken::Latoken,
-    lbank::Lbank,
-    lighter::Lighter,
-    luno::Luno,
-    mercado::Mercado,
-    mexc::Mexc,
-    modetrade::Modetrade,
-    mudrex::Mudrex,
-    myokx::Myokx,
-    nado::Nado,
-    ndax::Ndax,
-    okx::Okx,
-    okxus::Okxus,
-    onetrading::Onetrading,
-    p2b::P2b,
-    pacifica::Pacifica,
-    paradex::Paradex,
-    paymium::Paymium,
-    phemex::Phemex,
-    poloniex::Poloniex,
-    polymarket::Polymarket,
-    revolutx::Revolutx,
-    tokocrypto::Tokocrypto,
-    toobit::Toobit,
-    upbit::Upbit,
-    weex::Weex,
-    whitebit::Whitebit,
-    woo::Woo,
-    woofipro::Woofipro,
-    xt::Xt,
-    zaif::Zaif,
-    zebpay::Zebpay,
-};
+#[cfg(feature = "alpaca")]
+pub(crate) use ccxt::exchanges::alpaca::Alpaca;
+#[cfg(feature = "apex")]
+pub(crate) use ccxt::exchanges::apex::Apex;
+#[cfg(feature = "aster")]
+pub(crate) use ccxt::exchanges::aster::Aster;
+#[cfg(feature = "backpack")]
+pub(crate) use ccxt::exchanges::backpack::Backpack;
+#[cfg(feature = "bequant")]
+pub(crate) use ccxt::exchanges::bequant::Bequant;
+#[cfg(feature = "bigone")]
+pub(crate) use ccxt::exchanges::bigone::Bigone;
+#[cfg(feature = "binance")]
+pub(crate) use ccxt::exchanges::binance::Binance;
+#[cfg(feature = "binancecoinm")]
+pub(crate) use ccxt::exchanges::binancecoinm::Binancecoinm;
+#[cfg(feature = "binanceus")]
+pub(crate) use ccxt::exchanges::binanceus::Binanceus;
+#[cfg(feature = "binanceusdm")]
+pub(crate) use ccxt::exchanges::binanceusdm::Binanceusdm;
+#[cfg(feature = "bingx")]
+pub(crate) use ccxt::exchanges::bingx::Bingx;
+#[cfg(feature = "bit2c")]
+pub(crate) use ccxt::exchanges::bit2c::Bit2c;
+#[cfg(feature = "bit2me")]
+pub(crate) use ccxt::exchanges::bit2me::Bit2me;
+#[cfg(feature = "bitbank")]
+pub(crate) use ccxt::exchanges::bitbank::Bitbank;
+#[cfg(feature = "bitbns")]
+pub(crate) use ccxt::exchanges::bitbns::Bitbns;
+#[cfg(feature = "bitfinex")]
+pub(crate) use ccxt::exchanges::bitfinex::Bitfinex;
+#[cfg(feature = "bitflyer")]
+pub(crate) use ccxt::exchanges::bitflyer::Bitflyer;
+#[cfg(feature = "bitget")]
+pub(crate) use ccxt::exchanges::bitget::Bitget;
+#[cfg(feature = "bithumb")]
+pub(crate) use ccxt::exchanges::bithumb::Bithumb;
+#[cfg(feature = "bitopro")]
+pub(crate) use ccxt::exchanges::bitopro::Bitopro;
+#[cfg(feature = "bitrue")]
+pub(crate) use ccxt::exchanges::bitrue::Bitrue;
+#[cfg(feature = "bitso")]
+pub(crate) use ccxt::exchanges::bitso::Bitso;
+#[cfg(feature = "bitstamp")]
+pub(crate) use ccxt::exchanges::bitstamp::Bitstamp;
+#[cfg(feature = "bitteam")]
+pub(crate) use ccxt::exchanges::bitteam::Bitteam;
+#[cfg(feature = "bittrade")]
+pub(crate) use ccxt::exchanges::bittrade::Bittrade;
+#[cfg(feature = "bitvavo")]
+pub(crate) use ccxt::exchanges::bitvavo::Bitvavo;
+#[cfg(feature = "blockchaincom")]
+pub(crate) use ccxt::exchanges::blockchaincom::Blockchaincom;
+#[cfg(feature = "blofin")]
+pub(crate) use ccxt::exchanges::blofin::Blofin;
+#[cfg(feature = "btcbox")]
+pub(crate) use ccxt::exchanges::btcbox::Btcbox;
+#[cfg(feature = "btcmarkets")]
+pub(crate) use ccxt::exchanges::btcmarkets::Btcmarkets;
+#[cfg(feature = "btcturk")]
+pub(crate) use ccxt::exchanges::btcturk::Btcturk;
+#[cfg(feature = "btse")]
+pub(crate) use ccxt::exchanges::btse::Btse;
+#[cfg(feature = "bullish")]
+pub(crate) use ccxt::exchanges::bullish::Bullish;
+#[cfg(feature = "bybit")]
+pub(crate) use ccxt::exchanges::bybit::Bybit;
+#[cfg(feature = "bybiteu")]
+pub(crate) use ccxt::exchanges::bybiteu::Bybiteu;
+#[cfg(feature = "bybitid")]
+pub(crate) use ccxt::exchanges::bybitid::Bybitid;
+#[cfg(feature = "cex")]
+pub(crate) use ccxt::exchanges::cex::Cex;
+#[cfg(feature = "coinbase")]
+pub(crate) use ccxt::exchanges::coinbase::Coinbase;
+#[cfg(feature = "coinbaseexchange")]
+pub(crate) use ccxt::exchanges::coinbaseexchange::Coinbaseexchange;
+#[cfg(feature = "coinbaseinternational")]
+pub(crate) use ccxt::exchanges::coinbaseinternational::Coinbaseinternational;
+#[cfg(feature = "coincheck")]
+pub(crate) use ccxt::exchanges::coincheck::Coincheck;
+#[cfg(feature = "coinmate")]
+pub(crate) use ccxt::exchanges::coinmate::Coinmate;
+#[cfg(feature = "coinone")]
+pub(crate) use ccxt::exchanges::coinone::Coinone;
+#[cfg(feature = "coinsph")]
+pub(crate) use ccxt::exchanges::coinsph::Coinsph;
+#[cfg(feature = "coinspot")]
+pub(crate) use ccxt::exchanges::coinspot::Coinspot;
+#[cfg(feature = "cryptocom")]
+pub(crate) use ccxt::exchanges::cryptocom::Cryptocom;
+#[cfg(feature = "cryptomus")]
+pub(crate) use ccxt::exchanges::cryptomus::Cryptomus;
+#[cfg(feature = "deepcoin")]
+pub(crate) use ccxt::exchanges::deepcoin::Deepcoin;
+#[cfg(feature = "delta")]
+pub(crate) use ccxt::exchanges::delta::Delta;
+#[cfg(feature = "deribit")]
+pub(crate) use ccxt::exchanges::deribit::Deribit;
+#[cfg(feature = "derive")]
+pub(crate) use ccxt::exchanges::derive::Derive;
+#[cfg(feature = "digifinex")]
+pub(crate) use ccxt::exchanges::digifinex::Digifinex;
+#[cfg(feature = "dydx")]
+pub(crate) use ccxt::exchanges::dydx::Dydx;
+#[cfg(feature = "extended")]
+pub(crate) use ccxt::exchanges::extended::Extended;
+#[cfg(feature = "fmfwio")]
+pub(crate) use ccxt::exchanges::fmfwio::Fmfwio;
+#[cfg(feature = "foxbit")]
+pub(crate) use ccxt::exchanges::foxbit::Foxbit;
+#[cfg(feature = "gate")]
+pub(crate) use ccxt::exchanges::gate::Gate;
+#[cfg(feature = "gateeu")]
+pub(crate) use ccxt::exchanges::gateeu::Gateeu;
+#[cfg(feature = "gemini")]
+pub(crate) use ccxt::exchanges::gemini::Gemini;
+#[cfg(feature = "grvt")]
+pub(crate) use ccxt::exchanges::grvt::Grvt;
+#[cfg(feature = "hashkey")]
+pub(crate) use ccxt::exchanges::hashkey::Hashkey;
+#[cfg(feature = "hibachi")]
+pub(crate) use ccxt::exchanges::hibachi::Hibachi;
+#[cfg(feature = "hitbtc")]
+pub(crate) use ccxt::exchanges::hitbtc::Hitbtc;
+#[cfg(feature = "hollaex")]
+pub(crate) use ccxt::exchanges::hollaex::Hollaex;
+#[cfg(feature = "htx")]
+pub(crate) use ccxt::exchanges::htx::Htx;
+#[cfg(feature = "hyperliquid")]
+pub(crate) use ccxt::exchanges::hyperliquid::Hyperliquid;
+#[cfg(feature = "independentreserve")]
+pub(crate) use ccxt::exchanges::independentreserve::Independentreserve;
+#[cfg(feature = "indodax")]
+pub(crate) use ccxt::exchanges::indodax::Indodax;
+#[cfg(feature = "interactivebrokers")]
+pub(crate) use ccxt::exchanges::interactivebrokers::Interactivebrokers;
+#[cfg(feature = "kraken")]
+pub(crate) use ccxt::exchanges::kraken::Kraken;
+#[cfg(feature = "krakenfutures")]
+pub(crate) use ccxt::exchanges::krakenfutures::Krakenfutures;
+#[cfg(feature = "kucoin")]
+pub(crate) use ccxt::exchanges::kucoin::Kucoin;
+#[cfg(feature = "kucoinfutures")]
+pub(crate) use ccxt::exchanges::kucoinfutures::Kucoinfutures;
+#[cfg(feature = "latoken")]
+pub(crate) use ccxt::exchanges::latoken::Latoken;
+#[cfg(feature = "lbank")]
+pub(crate) use ccxt::exchanges::lbank::Lbank;
+#[cfg(feature = "lighter")]
+pub(crate) use ccxt::exchanges::lighter::Lighter;
+#[cfg(feature = "luno")]
+pub(crate) use ccxt::exchanges::luno::Luno;
+#[cfg(feature = "mercado")]
+pub(crate) use ccxt::exchanges::mercado::Mercado;
+#[cfg(feature = "mexc")]
+pub(crate) use ccxt::exchanges::mexc::Mexc;
+#[cfg(feature = "modetrade")]
+pub(crate) use ccxt::exchanges::modetrade::Modetrade;
+#[cfg(feature = "mudrex")]
+pub(crate) use ccxt::exchanges::mudrex::Mudrex;
+#[cfg(feature = "myokx")]
+pub(crate) use ccxt::exchanges::myokx::Myokx;
+#[cfg(feature = "nado")]
+pub(crate) use ccxt::exchanges::nado::Nado;
+#[cfg(feature = "ndax")]
+pub(crate) use ccxt::exchanges::ndax::Ndax;
+#[cfg(feature = "okx")]
+pub(crate) use ccxt::exchanges::okx::Okx;
+#[cfg(feature = "okxus")]
+pub(crate) use ccxt::exchanges::okxus::Okxus;
+#[cfg(feature = "onetrading")]
+pub(crate) use ccxt::exchanges::onetrading::Onetrading;
+#[cfg(feature = "p2b")]
+pub(crate) use ccxt::exchanges::p2b::P2b;
+#[cfg(feature = "pacifica")]
+pub(crate) use ccxt::exchanges::pacifica::Pacifica;
+#[cfg(feature = "paradex")]
+pub(crate) use ccxt::exchanges::paradex::Paradex;
+#[cfg(feature = "paymium")]
+pub(crate) use ccxt::exchanges::paymium::Paymium;
+#[cfg(feature = "phemex")]
+pub(crate) use ccxt::exchanges::phemex::Phemex;
+#[cfg(feature = "poloniex")]
+pub(crate) use ccxt::exchanges::poloniex::Poloniex;
+#[cfg(feature = "polymarket")]
+pub(crate) use ccxt::exchanges::polymarket::Polymarket;
+#[cfg(feature = "revolutx")]
+pub(crate) use ccxt::exchanges::revolutx::Revolutx;
+#[cfg(feature = "tokocrypto")]
+pub(crate) use ccxt::exchanges::tokocrypto::Tokocrypto;
+#[cfg(feature = "toobit")]
+pub(crate) use ccxt::exchanges::toobit::Toobit;
+#[cfg(feature = "upbit")]
+pub(crate) use ccxt::exchanges::upbit::Upbit;
+#[cfg(feature = "weex")]
+pub(crate) use ccxt::exchanges::weex::Weex;
+#[cfg(feature = "whitebit")]
+pub(crate) use ccxt::exchanges::whitebit::Whitebit;
+#[cfg(feature = "woo")]
+pub(crate) use ccxt::exchanges::woo::Woo;
+#[cfg(feature = "woofipro")]
+pub(crate) use ccxt::exchanges::woofipro::Woofipro;
+#[cfg(feature = "xt")]
+pub(crate) use ccxt::exchanges::xt::Xt;
+#[cfg(feature = "zaif")]
+pub(crate) use ccxt::exchanges::zaif::Zaif;
+#[cfg(feature = "zebpay")]
+pub(crate) use ccxt::exchanges::zebpay::Zebpay;
 
-pub(crate) use ccxt::prediction::{
-    kalshi::Kalshi,
-    limitless::Limitless,
-    myriad::Myriad,
-    opinion::Opinion,
-    predictfun::Predictfun,
-    sxbet::Sxbet,
-};
+#[cfg(feature = "prediction-kalshi")]
+pub(crate) use ccxt::prediction::kalshi::Kalshi;
+#[cfg(feature = "prediction-limitless")]
+pub(crate) use ccxt::prediction::limitless::Limitless;
+#[cfg(feature = "prediction-myriad")]
+pub(crate) use ccxt::prediction::myriad::Myriad;
+#[cfg(feature = "prediction-opinion")]
+pub(crate) use ccxt::prediction::opinion::Opinion;
+#[cfg(feature = "prediction-predictfun")]
+pub(crate) use ccxt::prediction::predictfun::Predictfun;
+#[cfg(feature = "prediction-sxbet")]
+pub(crate) use ccxt::prediction::sxbet::Sxbet;
 
+#[cfg(feature = "prediction-binance")]
 pub(crate) use ccxt::prediction::binance::Binance as PredBinance;
+#[cfg(feature = "prediction-hyperliquid")]
 pub(crate) use ccxt::prediction::hyperliquid::Hyperliquid as PredHyperliquid;
+#[cfg(feature = "prediction-kalshi")]
 pub(crate) use ccxt::prediction::kalshi::Kalshi as PredKalshi;
+#[cfg(feature = "prediction-limitless")]
 pub(crate) use ccxt::prediction::limitless::Limitless as PredLimitless;
+#[cfg(feature = "prediction-myriad")]
 pub(crate) use ccxt::prediction::myriad::Myriad as PredMyriad;
+#[cfg(feature = "prediction-opinion")]
 pub(crate) use ccxt::prediction::opinion::Opinion as PredOpinion;
+#[cfg(feature = "prediction-polymarket")]
 pub(crate) use ccxt::prediction::polymarket::Polymarket as PredPolymarket;
+#[cfg(feature = "prediction-predictfun")]
 pub(crate) use ccxt::prediction::predictfun::Predictfun as PredPredictfun;
+#[cfg(feature = "prediction-sxbet")]
 pub(crate) use ccxt::prediction::sxbet::Sxbet as PredSxbet;
 
-pub(crate) use ccxt_pro::pro::{
-    alpaca::Alpaca as WsAlpaca,
-    apex::Apex as WsApex,
-    aster::Aster as WsAster,
-    backpack::Backpack as WsBackpack,
-    bequant::Bequant as WsBequant,
-    binance::Binance as WsBinance,
-    binancecoinm::Binancecoinm as WsBinancecoinm,
-    binanceus::Binanceus as WsBinanceus,
-    binanceusdm::Binanceusdm as WsBinanceusdm,
-    bingx::Bingx as WsBingx,
-    bit2me::Bit2me as WsBit2me,
-    bitfinex::Bitfinex as WsBitfinex,
-    bitget::Bitget as WsBitget,
-    bithumb::Bithumb as WsBithumb,
-    bitopro::Bitopro as WsBitopro,
-    bitrue::Bitrue as WsBitrue,
-    bitstamp::Bitstamp as WsBitstamp,
-    bittrade::Bittrade as WsBittrade,
-    bitvavo::Bitvavo as WsBitvavo,
-    blockchaincom::Blockchaincom as WsBlockchaincom,
-    blofin::Blofin as WsBlofin,
-    bullish::Bullish as WsBullish,
-    bybit::Bybit as WsBybit,
-    bybiteu::Bybiteu as WsBybiteu,
-    bybitid::Bybitid as WsBybitid,
-    cex::Cex as WsCex,
-    coinbase::Coinbase as WsCoinbase,
-    coinbaseexchange::Coinbaseexchange as WsCoinbaseexchange,
-    coinbaseinternational::Coinbaseinternational as WsCoinbaseinternational,
-    coincheck::Coincheck as WsCoincheck,
-    coinone::Coinone as WsCoinone,
-    cryptocom::Cryptocom as WsCryptocom,
-    deepcoin::Deepcoin as WsDeepcoin,
-    deribit::Deribit as WsDeribit,
-    derive::Derive as WsDerive,
-    dydx::Dydx as WsDydx,
-    extended::Extended as WsExtended,
-    gate::Gate as WsGate,
-    gateeu::Gateeu as WsGateeu,
-    gemini::Gemini as WsGemini,
-    grvt::Grvt as WsGrvt,
-    hashkey::Hashkey as WsHashkey,
-    hitbtc::Hitbtc as WsHitbtc,
-    hollaex::Hollaex as WsHollaex,
-    htx::Htx as WsHtx,
-    hyperliquid::Hyperliquid as WsHyperliquid,
-    independentreserve::Independentreserve as WsIndependentreserve,
-    interactivebrokers::Interactivebrokers as WsInteractivebrokers,
-    kraken::Kraken as WsKraken,
-    krakenfutures::Krakenfutures as WsKrakenfutures,
-    kucoin::Kucoin as WsKucoin,
-    kucoinfutures::Kucoinfutures as WsKucoinfutures,
-    lbank::Lbank as WsLbank,
-    lighter::Lighter as WsLighter,
-    luno::Luno as WsLuno,
-    mexc::Mexc as WsMexc,
-    modetrade::Modetrade as WsModetrade,
-    mudrex::Mudrex as WsMudrex,
-    myokx::Myokx as WsMyokx,
-    nado::Nado as WsNado,
-    ndax::Ndax as WsNdax,
-    okx::Okx as WsOkx,
-    okxus::Okxus as WsOkxus,
-    onetrading::Onetrading as WsOnetrading,
-    p2b::P2b as WsP2b,
-    pacifica::Pacifica as WsPacifica,
-    paradex::Paradex as WsParadex,
-    phemex::Phemex as WsPhemex,
-    poloniex::Poloniex as WsPoloniex,
-    polymarket::Polymarket as WsPolymarket,
-    toobit::Toobit as WsToobit,
-    upbit::Upbit as WsUpbit,
-    weex::Weex as WsWeex,
-    whitebit::Whitebit as WsWhitebit,
-    woo::Woo as WsWoo,
-    woofipro::Woofipro as WsWoofipro,
-    xt::Xt as WsXt,
-};
+#[cfg(feature = "alpaca")]
+pub(crate) use ccxt_pro::pro::alpaca::Alpaca as WsAlpaca;
+#[cfg(feature = "apex")]
+pub(crate) use ccxt_pro::pro::apex::Apex as WsApex;
+#[cfg(feature = "aster")]
+pub(crate) use ccxt_pro::pro::aster::Aster as WsAster;
+#[cfg(feature = "backpack")]
+pub(crate) use ccxt_pro::pro::backpack::Backpack as WsBackpack;
+#[cfg(feature = "bequant")]
+pub(crate) use ccxt_pro::pro::bequant::Bequant as WsBequant;
+#[cfg(feature = "binance")]
+pub(crate) use ccxt_pro::pro::binance::Binance as WsBinance;
+#[cfg(feature = "binancecoinm")]
+pub(crate) use ccxt_pro::pro::binancecoinm::Binancecoinm as WsBinancecoinm;
+#[cfg(feature = "binanceus")]
+pub(crate) use ccxt_pro::pro::binanceus::Binanceus as WsBinanceus;
+#[cfg(feature = "binanceusdm")]
+pub(crate) use ccxt_pro::pro::binanceusdm::Binanceusdm as WsBinanceusdm;
+#[cfg(feature = "bingx")]
+pub(crate) use ccxt_pro::pro::bingx::Bingx as WsBingx;
+#[cfg(feature = "bit2me")]
+pub(crate) use ccxt_pro::pro::bit2me::Bit2me as WsBit2me;
+#[cfg(feature = "bitfinex")]
+pub(crate) use ccxt_pro::pro::bitfinex::Bitfinex as WsBitfinex;
+#[cfg(feature = "bitget")]
+pub(crate) use ccxt_pro::pro::bitget::Bitget as WsBitget;
+#[cfg(feature = "bithumb")]
+pub(crate) use ccxt_pro::pro::bithumb::Bithumb as WsBithumb;
+#[cfg(feature = "bitopro")]
+pub(crate) use ccxt_pro::pro::bitopro::Bitopro as WsBitopro;
+#[cfg(feature = "bitrue")]
+pub(crate) use ccxt_pro::pro::bitrue::Bitrue as WsBitrue;
+#[cfg(feature = "bitstamp")]
+pub(crate) use ccxt_pro::pro::bitstamp::Bitstamp as WsBitstamp;
+#[cfg(feature = "bittrade")]
+pub(crate) use ccxt_pro::pro::bittrade::Bittrade as WsBittrade;
+#[cfg(feature = "bitvavo")]
+pub(crate) use ccxt_pro::pro::bitvavo::Bitvavo as WsBitvavo;
+#[cfg(feature = "blockchaincom")]
+pub(crate) use ccxt_pro::pro::blockchaincom::Blockchaincom as WsBlockchaincom;
+#[cfg(feature = "blofin")]
+pub(crate) use ccxt_pro::pro::blofin::Blofin as WsBlofin;
+#[cfg(feature = "bullish")]
+pub(crate) use ccxt_pro::pro::bullish::Bullish as WsBullish;
+#[cfg(feature = "bybit")]
+pub(crate) use ccxt_pro::pro::bybit::Bybit as WsBybit;
+#[cfg(feature = "bybiteu")]
+pub(crate) use ccxt_pro::pro::bybiteu::Bybiteu as WsBybiteu;
+#[cfg(feature = "bybitid")]
+pub(crate) use ccxt_pro::pro::bybitid::Bybitid as WsBybitid;
+#[cfg(feature = "cex")]
+pub(crate) use ccxt_pro::pro::cex::Cex as WsCex;
+#[cfg(feature = "coinbase")]
+pub(crate) use ccxt_pro::pro::coinbase::Coinbase as WsCoinbase;
+#[cfg(feature = "coinbaseexchange")]
+pub(crate) use ccxt_pro::pro::coinbaseexchange::Coinbaseexchange as WsCoinbaseexchange;
+#[cfg(feature = "coinbaseinternational")]
+pub(crate) use ccxt_pro::pro::coinbaseinternational::Coinbaseinternational as WsCoinbaseinternational;
+#[cfg(feature = "coincheck")]
+pub(crate) use ccxt_pro::pro::coincheck::Coincheck as WsCoincheck;
+#[cfg(feature = "coinone")]
+pub(crate) use ccxt_pro::pro::coinone::Coinone as WsCoinone;
+#[cfg(feature = "cryptocom")]
+pub(crate) use ccxt_pro::pro::cryptocom::Cryptocom as WsCryptocom;
+#[cfg(feature = "deepcoin")]
+pub(crate) use ccxt_pro::pro::deepcoin::Deepcoin as WsDeepcoin;
+#[cfg(feature = "deribit")]
+pub(crate) use ccxt_pro::pro::deribit::Deribit as WsDeribit;
+#[cfg(feature = "derive")]
+pub(crate) use ccxt_pro::pro::derive::Derive as WsDerive;
+#[cfg(feature = "dydx")]
+pub(crate) use ccxt_pro::pro::dydx::Dydx as WsDydx;
+#[cfg(feature = "extended")]
+pub(crate) use ccxt_pro::pro::extended::Extended as WsExtended;
+#[cfg(feature = "gate")]
+pub(crate) use ccxt_pro::pro::gate::Gate as WsGate;
+#[cfg(feature = "gateeu")]
+pub(crate) use ccxt_pro::pro::gateeu::Gateeu as WsGateeu;
+#[cfg(feature = "gemini")]
+pub(crate) use ccxt_pro::pro::gemini::Gemini as WsGemini;
+#[cfg(feature = "grvt")]
+pub(crate) use ccxt_pro::pro::grvt::Grvt as WsGrvt;
+#[cfg(feature = "hashkey")]
+pub(crate) use ccxt_pro::pro::hashkey::Hashkey as WsHashkey;
+#[cfg(feature = "hitbtc")]
+pub(crate) use ccxt_pro::pro::hitbtc::Hitbtc as WsHitbtc;
+#[cfg(feature = "hollaex")]
+pub(crate) use ccxt_pro::pro::hollaex::Hollaex as WsHollaex;
+#[cfg(feature = "htx")]
+pub(crate) use ccxt_pro::pro::htx::Htx as WsHtx;
+#[cfg(feature = "hyperliquid")]
+pub(crate) use ccxt_pro::pro::hyperliquid::Hyperliquid as WsHyperliquid;
+#[cfg(feature = "independentreserve")]
+pub(crate) use ccxt_pro::pro::independentreserve::Independentreserve as WsIndependentreserve;
+#[cfg(feature = "interactivebrokers")]
+pub(crate) use ccxt_pro::pro::interactivebrokers::Interactivebrokers as WsInteractivebrokers;
+#[cfg(feature = "kraken")]
+pub(crate) use ccxt_pro::pro::kraken::Kraken as WsKraken;
+#[cfg(feature = "krakenfutures")]
+pub(crate) use ccxt_pro::pro::krakenfutures::Krakenfutures as WsKrakenfutures;
+#[cfg(feature = "kucoin")]
+pub(crate) use ccxt_pro::pro::kucoin::Kucoin as WsKucoin;
+#[cfg(feature = "kucoinfutures")]
+pub(crate) use ccxt_pro::pro::kucoinfutures::Kucoinfutures as WsKucoinfutures;
+#[cfg(feature = "lbank")]
+pub(crate) use ccxt_pro::pro::lbank::Lbank as WsLbank;
+#[cfg(feature = "lighter")]
+pub(crate) use ccxt_pro::pro::lighter::Lighter as WsLighter;
+#[cfg(feature = "luno")]
+pub(crate) use ccxt_pro::pro::luno::Luno as WsLuno;
+#[cfg(feature = "mexc")]
+pub(crate) use ccxt_pro::pro::mexc::Mexc as WsMexc;
+#[cfg(feature = "modetrade")]
+pub(crate) use ccxt_pro::pro::modetrade::Modetrade as WsModetrade;
+#[cfg(feature = "mudrex")]
+pub(crate) use ccxt_pro::pro::mudrex::Mudrex as WsMudrex;
+#[cfg(feature = "myokx")]
+pub(crate) use ccxt_pro::pro::myokx::Myokx as WsMyokx;
+#[cfg(feature = "nado")]
+pub(crate) use ccxt_pro::pro::nado::Nado as WsNado;
+#[cfg(feature = "ndax")]
+pub(crate) use ccxt_pro::pro::ndax::Ndax as WsNdax;
+#[cfg(feature = "okx")]
+pub(crate) use ccxt_pro::pro::okx::Okx as WsOkx;
+#[cfg(feature = "okxus")]
+pub(crate) use ccxt_pro::pro::okxus::Okxus as WsOkxus;
+#[cfg(feature = "onetrading")]
+pub(crate) use ccxt_pro::pro::onetrading::Onetrading as WsOnetrading;
+#[cfg(feature = "p2b")]
+pub(crate) use ccxt_pro::pro::p2b::P2b as WsP2b;
+#[cfg(feature = "pacifica")]
+pub(crate) use ccxt_pro::pro::pacifica::Pacifica as WsPacifica;
+#[cfg(feature = "paradex")]
+pub(crate) use ccxt_pro::pro::paradex::Paradex as WsParadex;
+#[cfg(feature = "phemex")]
+pub(crate) use ccxt_pro::pro::phemex::Phemex as WsPhemex;
+#[cfg(feature = "poloniex")]
+pub(crate) use ccxt_pro::pro::poloniex::Poloniex as WsPoloniex;
+#[cfg(feature = "polymarket")]
+pub(crate) use ccxt_pro::pro::polymarket::Polymarket as WsPolymarket;
+#[cfg(feature = "toobit")]
+pub(crate) use ccxt_pro::pro::toobit::Toobit as WsToobit;
+#[cfg(feature = "upbit")]
+pub(crate) use ccxt_pro::pro::upbit::Upbit as WsUpbit;
+#[cfg(feature = "weex")]
+pub(crate) use ccxt_pro::pro::weex::Weex as WsWeex;
+#[cfg(feature = "whitebit")]
+pub(crate) use ccxt_pro::pro::whitebit::Whitebit as WsWhitebit;
+#[cfg(feature = "woo")]
+pub(crate) use ccxt_pro::pro::woo::Woo as WsWoo;
+#[cfg(feature = "woofipro")]
+pub(crate) use ccxt_pro::pro::woofipro::Woofipro as WsWoofipro;
+#[cfg(feature = "xt")]
+pub(crate) use ccxt_pro::pro::xt::Xt as WsXt;
 
 macro_rules! for_each_core {
     ($cb:ident) => {
+        #[cfg(feature = "alpaca")]
         $cb!(alpaca, Alpaca);
+        #[cfg(feature = "apex")]
         $cb!(apex, Apex);
+        #[cfg(feature = "aster")]
         $cb!(aster, Aster);
+        #[cfg(feature = "backpack")]
         $cb!(backpack, Backpack);
+        #[cfg(feature = "bequant")]
         $cb!(bequant, Bequant);
+        #[cfg(feature = "bigone")]
         $cb!(bigone, Bigone);
+        #[cfg(feature = "binance")]
         $cb!(binance, Binance);
+        #[cfg(feature = "binancecoinm")]
         $cb!(binancecoinm, Binancecoinm);
+        #[cfg(feature = "binanceus")]
         $cb!(binanceus, Binanceus);
+        #[cfg(feature = "binanceusdm")]
         $cb!(binanceusdm, Binanceusdm);
+        #[cfg(feature = "bingx")]
         $cb!(bingx, Bingx);
+        #[cfg(feature = "bit2c")]
         $cb!(bit2c, Bit2c);
+        #[cfg(feature = "bit2me")]
         $cb!(bit2me, Bit2me);
+        #[cfg(feature = "bitbank")]
         $cb!(bitbank, Bitbank);
+        #[cfg(feature = "bitbns")]
         $cb!(bitbns, Bitbns);
+        #[cfg(feature = "bitfinex")]
         $cb!(bitfinex, Bitfinex);
+        #[cfg(feature = "bitflyer")]
         $cb!(bitflyer, Bitflyer);
+        #[cfg(feature = "bitget")]
         $cb!(bitget, Bitget);
+        #[cfg(feature = "bithumb")]
         $cb!(bithumb, Bithumb);
+        #[cfg(feature = "bitopro")]
         $cb!(bitopro, Bitopro);
+        #[cfg(feature = "bitrue")]
         $cb!(bitrue, Bitrue);
+        #[cfg(feature = "bitso")]
         $cb!(bitso, Bitso);
+        #[cfg(feature = "bitstamp")]
         $cb!(bitstamp, Bitstamp);
+        #[cfg(feature = "bitteam")]
         $cb!(bitteam, Bitteam);
+        #[cfg(feature = "bittrade")]
         $cb!(bittrade, Bittrade);
+        #[cfg(feature = "bitvavo")]
         $cb!(bitvavo, Bitvavo);
+        #[cfg(feature = "blockchaincom")]
         $cb!(blockchaincom, Blockchaincom);
+        #[cfg(feature = "blofin")]
         $cb!(blofin, Blofin);
+        #[cfg(feature = "btcbox")]
         $cb!(btcbox, Btcbox);
+        #[cfg(feature = "btcmarkets")]
         $cb!(btcmarkets, Btcmarkets);
+        #[cfg(feature = "btcturk")]
         $cb!(btcturk, Btcturk);
+        #[cfg(feature = "btse")]
         $cb!(btse, Btse);
+        #[cfg(feature = "bullish")]
         $cb!(bullish, Bullish);
+        #[cfg(feature = "bybit")]
         $cb!(bybit, Bybit);
+        #[cfg(feature = "bybiteu")]
         $cb!(bybiteu, Bybiteu);
+        #[cfg(feature = "bybitid")]
         $cb!(bybitid, Bybitid);
+        #[cfg(feature = "cex")]
         $cb!(cex, Cex);
+        #[cfg(feature = "coinbase")]
         $cb!(coinbase, Coinbase);
+        #[cfg(feature = "coinbaseexchange")]
         $cb!(coinbaseexchange, Coinbaseexchange);
+        #[cfg(feature = "coinbaseinternational")]
         $cb!(coinbaseinternational, Coinbaseinternational);
+        #[cfg(feature = "coincheck")]
         $cb!(coincheck, Coincheck);
+        #[cfg(feature = "coinmate")]
         $cb!(coinmate, Coinmate);
+        #[cfg(feature = "coinone")]
         $cb!(coinone, Coinone);
+        #[cfg(feature = "coinsph")]
         $cb!(coinsph, Coinsph);
+        #[cfg(feature = "coinspot")]
         $cb!(coinspot, Coinspot);
+        #[cfg(feature = "cryptocom")]
         $cb!(cryptocom, Cryptocom);
+        #[cfg(feature = "cryptomus")]
         $cb!(cryptomus, Cryptomus);
+        #[cfg(feature = "deepcoin")]
         $cb!(deepcoin, Deepcoin);
+        #[cfg(feature = "delta")]
         $cb!(delta, Delta);
+        #[cfg(feature = "deribit")]
         $cb!(deribit, Deribit);
+        #[cfg(feature = "derive")]
         $cb!(derive, Derive);
+        #[cfg(feature = "digifinex")]
         $cb!(digifinex, Digifinex);
+        #[cfg(feature = "dydx")]
         $cb!(dydx, Dydx);
+        #[cfg(feature = "extended")]
         $cb!(extended, Extended);
+        #[cfg(feature = "fmfwio")]
         $cb!(fmfwio, Fmfwio);
+        #[cfg(feature = "foxbit")]
         $cb!(foxbit, Foxbit);
+        #[cfg(feature = "gate")]
         $cb!(gate, Gate);
+        #[cfg(feature = "gateeu")]
         $cb!(gateeu, Gateeu);
+        #[cfg(feature = "gemini")]
         $cb!(gemini, Gemini);
+        #[cfg(feature = "grvt")]
         $cb!(grvt, Grvt);
+        #[cfg(feature = "hashkey")]
         $cb!(hashkey, Hashkey);
+        #[cfg(feature = "hibachi")]
         $cb!(hibachi, Hibachi);
+        #[cfg(feature = "hitbtc")]
         $cb!(hitbtc, Hitbtc);
+        #[cfg(feature = "hollaex")]
         $cb!(hollaex, Hollaex);
+        #[cfg(feature = "htx")]
         $cb!(htx, Htx);
+        #[cfg(feature = "hyperliquid")]
         $cb!(hyperliquid, Hyperliquid);
+        #[cfg(feature = "independentreserve")]
         $cb!(independentreserve, Independentreserve);
+        #[cfg(feature = "indodax")]
         $cb!(indodax, Indodax);
+        #[cfg(feature = "interactivebrokers")]
         $cb!(interactivebrokers, Interactivebrokers);
+        #[cfg(feature = "prediction-kalshi")]
         $cb!(kalshi, Kalshi);
+        #[cfg(feature = "kraken")]
         $cb!(kraken, Kraken);
+        #[cfg(feature = "krakenfutures")]
         $cb!(krakenfutures, Krakenfutures);
+        #[cfg(feature = "kucoin")]
         $cb!(kucoin, Kucoin);
+        #[cfg(feature = "kucoinfutures")]
         $cb!(kucoinfutures, Kucoinfutures);
+        #[cfg(feature = "latoken")]
         $cb!(latoken, Latoken);
+        #[cfg(feature = "lbank")]
         $cb!(lbank, Lbank);
+        #[cfg(feature = "lighter")]
         $cb!(lighter, Lighter);
+        #[cfg(feature = "prediction-limitless")]
         $cb!(limitless, Limitless);
+        #[cfg(feature = "luno")]
         $cb!(luno, Luno);
+        #[cfg(feature = "mercado")]
         $cb!(mercado, Mercado);
+        #[cfg(feature = "mexc")]
         $cb!(mexc, Mexc);
+        #[cfg(feature = "modetrade")]
         $cb!(modetrade, Modetrade);
+        #[cfg(feature = "mudrex")]
         $cb!(mudrex, Mudrex);
+        #[cfg(feature = "myokx")]
         $cb!(myokx, Myokx);
+        #[cfg(feature = "prediction-myriad")]
         $cb!(myriad, Myriad);
+        #[cfg(feature = "nado")]
         $cb!(nado, Nado);
+        #[cfg(feature = "ndax")]
         $cb!(ndax, Ndax);
+        #[cfg(feature = "okx")]
         $cb!(okx, Okx);
+        #[cfg(feature = "okxus")]
         $cb!(okxus, Okxus);
+        #[cfg(feature = "onetrading")]
         $cb!(onetrading, Onetrading);
+        #[cfg(feature = "prediction-opinion")]
         $cb!(opinion, Opinion);
+        #[cfg(feature = "p2b")]
         $cb!(p2b, P2b);
+        #[cfg(feature = "pacifica")]
         $cb!(pacifica, Pacifica);
+        #[cfg(feature = "paradex")]
         $cb!(paradex, Paradex);
+        #[cfg(feature = "paymium")]
         $cb!(paymium, Paymium);
+        #[cfg(feature = "phemex")]
         $cb!(phemex, Phemex);
+        #[cfg(feature = "poloniex")]
         $cb!(poloniex, Poloniex);
+        #[cfg(feature = "polymarket")]
         $cb!(polymarket, Polymarket);
+        #[cfg(feature = "prediction-predictfun")]
         $cb!(predictfun, Predictfun);
+        #[cfg(feature = "revolutx")]
         $cb!(revolutx, Revolutx);
+        #[cfg(feature = "prediction-sxbet")]
         $cb!(sxbet, Sxbet);
+        #[cfg(feature = "tokocrypto")]
         $cb!(tokocrypto, Tokocrypto);
+        #[cfg(feature = "toobit")]
         $cb!(toobit, Toobit);
+        #[cfg(feature = "upbit")]
         $cb!(upbit, Upbit);
+        #[cfg(feature = "weex")]
         $cb!(weex, Weex);
+        #[cfg(feature = "whitebit")]
         $cb!(whitebit, Whitebit);
+        #[cfg(feature = "woo")]
         $cb!(woo, Woo);
+        #[cfg(feature = "woofipro")]
         $cb!(woofipro, Woofipro);
+        #[cfg(feature = "xt")]
         $cb!(xt, Xt);
+        #[cfg(feature = "zaif")]
         $cb!(zaif, Zaif);
+        #[cfg(feature = "zebpay")]
         $cb!(zebpay, Zebpay);
     };
 }
@@ -329,82 +631,159 @@ pub(crate) use for_each_core;
 
 macro_rules! for_each_ws_core {
     ($cb:ident) => {
+        #[cfg(feature = "alpaca")]
         $cb!(alpaca, WsAlpaca);
+        #[cfg(feature = "apex")]
         $cb!(apex, WsApex);
+        #[cfg(feature = "aster")]
         $cb!(aster, WsAster);
+        #[cfg(feature = "backpack")]
         $cb!(backpack, WsBackpack);
+        #[cfg(feature = "bequant")]
         $cb!(bequant, WsBequant);
+        #[cfg(feature = "binance")]
         $cb!(binance, WsBinance);
+        #[cfg(feature = "binancecoinm")]
         $cb!(binancecoinm, WsBinancecoinm);
+        #[cfg(feature = "binanceus")]
         $cb!(binanceus, WsBinanceus);
+        #[cfg(feature = "binanceusdm")]
         $cb!(binanceusdm, WsBinanceusdm);
+        #[cfg(feature = "bingx")]
         $cb!(bingx, WsBingx);
+        #[cfg(feature = "bit2me")]
         $cb!(bit2me, WsBit2me);
+        #[cfg(feature = "bitfinex")]
         $cb!(bitfinex, WsBitfinex);
+        #[cfg(feature = "bitget")]
         $cb!(bitget, WsBitget);
+        #[cfg(feature = "bithumb")]
         $cb!(bithumb, WsBithumb);
+        #[cfg(feature = "bitopro")]
         $cb!(bitopro, WsBitopro);
+        #[cfg(feature = "bitrue")]
         $cb!(bitrue, WsBitrue);
+        #[cfg(feature = "bitstamp")]
         $cb!(bitstamp, WsBitstamp);
+        #[cfg(feature = "bittrade")]
         $cb!(bittrade, WsBittrade);
+        #[cfg(feature = "bitvavo")]
         $cb!(bitvavo, WsBitvavo);
+        #[cfg(feature = "blockchaincom")]
         $cb!(blockchaincom, WsBlockchaincom);
+        #[cfg(feature = "blofin")]
         $cb!(blofin, WsBlofin);
+        #[cfg(feature = "bullish")]
         $cb!(bullish, WsBullish);
+        #[cfg(feature = "bybit")]
         $cb!(bybit, WsBybit);
+        #[cfg(feature = "bybiteu")]
         $cb!(bybiteu, WsBybiteu);
+        #[cfg(feature = "bybitid")]
         $cb!(bybitid, WsBybitid);
+        #[cfg(feature = "cex")]
         $cb!(cex, WsCex);
+        #[cfg(feature = "coinbase")]
         $cb!(coinbase, WsCoinbase);
+        #[cfg(feature = "coinbaseexchange")]
         $cb!(coinbaseexchange, WsCoinbaseexchange);
+        #[cfg(feature = "coinbaseinternational")]
         $cb!(coinbaseinternational, WsCoinbaseinternational);
+        #[cfg(feature = "coincheck")]
         $cb!(coincheck, WsCoincheck);
+        #[cfg(feature = "coinone")]
         $cb!(coinone, WsCoinone);
+        #[cfg(feature = "cryptocom")]
         $cb!(cryptocom, WsCryptocom);
+        #[cfg(feature = "deepcoin")]
         $cb!(deepcoin, WsDeepcoin);
+        #[cfg(feature = "deribit")]
         $cb!(deribit, WsDeribit);
+        #[cfg(feature = "derive")]
         $cb!(derive, WsDerive);
+        #[cfg(feature = "dydx")]
         $cb!(dydx, WsDydx);
+        #[cfg(feature = "extended")]
         $cb!(extended, WsExtended);
+        #[cfg(feature = "gate")]
         $cb!(gate, WsGate);
+        #[cfg(feature = "gateeu")]
         $cb!(gateeu, WsGateeu);
+        #[cfg(feature = "gemini")]
         $cb!(gemini, WsGemini);
+        #[cfg(feature = "grvt")]
         $cb!(grvt, WsGrvt);
+        #[cfg(feature = "hashkey")]
         $cb!(hashkey, WsHashkey);
+        #[cfg(feature = "hitbtc")]
         $cb!(hitbtc, WsHitbtc);
+        #[cfg(feature = "hollaex")]
         $cb!(hollaex, WsHollaex);
+        #[cfg(feature = "htx")]
         $cb!(htx, WsHtx);
+        #[cfg(feature = "hyperliquid")]
         $cb!(hyperliquid, WsHyperliquid);
+        #[cfg(feature = "independentreserve")]
         $cb!(independentreserve, WsIndependentreserve);
+        #[cfg(feature = "interactivebrokers")]
         $cb!(interactivebrokers, WsInteractivebrokers);
+        #[cfg(feature = "kraken")]
         $cb!(kraken, WsKraken);
+        #[cfg(feature = "krakenfutures")]
         $cb!(krakenfutures, WsKrakenfutures);
+        #[cfg(feature = "kucoin")]
         $cb!(kucoin, WsKucoin);
+        #[cfg(feature = "kucoinfutures")]
         $cb!(kucoinfutures, WsKucoinfutures);
+        #[cfg(feature = "lbank")]
         $cb!(lbank, WsLbank);
+        #[cfg(feature = "lighter")]
         $cb!(lighter, WsLighter);
+        #[cfg(feature = "luno")]
         $cb!(luno, WsLuno);
+        #[cfg(feature = "mexc")]
         $cb!(mexc, WsMexc);
+        #[cfg(feature = "modetrade")]
         $cb!(modetrade, WsModetrade);
+        #[cfg(feature = "mudrex")]
         $cb!(mudrex, WsMudrex);
+        #[cfg(feature = "myokx")]
         $cb!(myokx, WsMyokx);
+        #[cfg(feature = "nado")]
         $cb!(nado, WsNado);
+        #[cfg(feature = "ndax")]
         $cb!(ndax, WsNdax);
+        #[cfg(feature = "okx")]
         $cb!(okx, WsOkx);
+        #[cfg(feature = "okxus")]
         $cb!(okxus, WsOkxus);
+        #[cfg(feature = "onetrading")]
         $cb!(onetrading, WsOnetrading);
+        #[cfg(feature = "p2b")]
         $cb!(p2b, WsP2b);
+        #[cfg(feature = "pacifica")]
         $cb!(pacifica, WsPacifica);
+        #[cfg(feature = "paradex")]
         $cb!(paradex, WsParadex);
+        #[cfg(feature = "phemex")]
         $cb!(phemex, WsPhemex);
+        #[cfg(feature = "poloniex")]
         $cb!(poloniex, WsPoloniex);
+        #[cfg(feature = "polymarket")]
         $cb!(polymarket, WsPolymarket);
+        #[cfg(feature = "toobit")]
         $cb!(toobit, WsToobit);
+        #[cfg(feature = "upbit")]
         $cb!(upbit, WsUpbit);
+        #[cfg(feature = "weex")]
         $cb!(weex, WsWeex);
+        #[cfg(feature = "whitebit")]
         $cb!(whitebit, WsWhitebit);
+        #[cfg(feature = "woo")]
         $cb!(woo, WsWoo);
+        #[cfg(feature = "woofipro")]
         $cb!(woofipro, WsWoofipro);
+        #[cfg(feature = "xt")]
         $cb!(xt, WsXt);
     };
 }
@@ -412,14 +791,23 @@ pub(crate) use for_each_ws_core;
 
 macro_rules! for_each_prediction_core {
     ($cb:ident) => {
+        #[cfg(feature = "prediction-binance")]
         $cb!(binance, PredBinance);
+        #[cfg(feature = "prediction-hyperliquid")]
         $cb!(hyperliquid, PredHyperliquid);
+        #[cfg(feature = "prediction-kalshi")]
         $cb!(kalshi, PredKalshi);
+        #[cfg(feature = "prediction-limitless")]
         $cb!(limitless, PredLimitless);
+        #[cfg(feature = "prediction-myriad")]
         $cb!(myriad, PredMyriad);
+        #[cfg(feature = "prediction-opinion")]
         $cb!(opinion, PredOpinion);
+        #[cfg(feature = "prediction-polymarket")]
         $cb!(polymarket, PredPolymarket);
+        #[cfg(feature = "prediction-predictfun")]
         $cb!(predictfun, PredPredictfun);
+        #[cfg(feature = "prediction-sxbet")]
         $cb!(sxbet, PredSxbet);
     };
 }

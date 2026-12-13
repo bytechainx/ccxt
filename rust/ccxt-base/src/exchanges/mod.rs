@@ -26,21 +26,21 @@ pub mod bigone;
 #[cfg(feature = "bigone")]
 pub mod bigone_api;
 #[cfg(feature = "binance")]
-pub mod binance;
+pub use ccxt_venue_binance::exchanges::binance;
 #[cfg(feature = "binance")]
-pub mod binance_api;
+pub use ccxt_venue_binance::exchanges::binance_api;
 #[cfg(feature = "binancecoinm")]
-pub mod binancecoinm;
+pub use ccxt_venue_binance::exchanges::binancecoinm;
 #[cfg(feature = "binancecoinm")]
-pub mod binancecoinm_api;
+pub use ccxt_venue_binance::exchanges::binancecoinm_api;
 #[cfg(feature = "binanceus")]
-pub mod binanceus;
+pub use ccxt_venue_binance::exchanges::binanceus;
 #[cfg(feature = "binanceus")]
-pub mod binanceus_api;
+pub use ccxt_venue_binance::exchanges::binanceus_api;
 #[cfg(feature = "binanceusdm")]
-pub mod binanceusdm;
+pub use ccxt_venue_binance::exchanges::binanceusdm;
 #[cfg(feature = "binanceusdm")]
-pub mod binanceusdm_api;
+pub use ccxt_venue_binance::exchanges::binanceusdm_api;
 #[cfg(feature = "bingx")]
 pub mod bingx;
 #[cfg(feature = "bingx")]
@@ -150,17 +150,17 @@ pub mod cex;
 #[cfg(feature = "cex")]
 pub mod cex_api;
 #[cfg(feature = "coinbase")]
-pub mod coinbase;
+pub use ccxt_venue_coinbase::exchanges::coinbase;
 #[cfg(feature = "coinbase")]
-pub mod coinbase_api;
+pub use ccxt_venue_coinbase::exchanges::coinbase_api;
 #[cfg(feature = "coinbaseexchange")]
-pub mod coinbaseexchange;
+pub use ccxt_venue_coinbase::exchanges::coinbaseexchange;
 #[cfg(feature = "coinbaseexchange")]
-pub mod coinbaseexchange_api;
+pub use ccxt_venue_coinbase::exchanges::coinbaseexchange_api;
 #[cfg(feature = "coinbaseinternational")]
-pub mod coinbaseinternational;
+pub use ccxt_venue_coinbase::exchanges::coinbaseinternational;
 #[cfg(feature = "coinbaseinternational")]
-pub mod coinbaseinternational_api;
+pub use ccxt_venue_coinbase::exchanges::coinbaseinternational_api;
 #[cfg(feature = "coincheck")]
 pub mod coincheck;
 #[cfg(feature = "coincheck")]
@@ -262,9 +262,9 @@ pub mod htx;
 #[cfg(feature = "htx")]
 pub mod htx_api;
 #[cfg(feature = "hyperliquid")]
-pub mod hyperliquid;
+pub use ccxt_venue_hyperliquid::exchanges::hyperliquid;
 #[cfg(feature = "hyperliquid")]
-pub mod hyperliquid_api;
+pub use ccxt_venue_hyperliquid::exchanges::hyperliquid_api;
 #[cfg(feature = "independentreserve")]
 pub mod independentreserve;
 #[cfg(feature = "independentreserve")]
@@ -326,9 +326,9 @@ pub mod mudrex;
 #[cfg(feature = "mudrex")]
 pub mod mudrex_api;
 #[cfg(feature = "myokx")]
-pub mod myokx;
+pub use ccxt_venue_okx::exchanges::myokx;
 #[cfg(feature = "myokx")]
-pub mod myokx_api;
+pub use ccxt_venue_okx::exchanges::myokx_api;
 #[cfg(feature = "nado")]
 pub mod nado;
 #[cfg(feature = "nado")]
@@ -338,13 +338,13 @@ pub mod ndax;
 #[cfg(feature = "ndax")]
 pub mod ndax_api;
 #[cfg(feature = "okx")]
-pub mod okx;
+pub use ccxt_venue_okx::exchanges::okx;
 #[cfg(feature = "okx")]
-pub mod okx_api;
+pub use ccxt_venue_okx::exchanges::okx_api;
 #[cfg(feature = "okxus")]
-pub mod okxus;
+pub use ccxt_venue_okx::exchanges::okxus;
 #[cfg(feature = "okxus")]
-pub mod okxus_api;
+pub use ccxt_venue_okx::exchanges::okxus_api;
 #[cfg(feature = "onetrading")]
 pub mod onetrading;
 #[cfg(feature = "onetrading")]
@@ -634,6 +634,7 @@ pub use zaif::Zaif;
 pub use zebpay::Zebpay;
 
 /// Build the venue named `id` and run `visitor` on it; `None` for an id not compiled in.
+#[allow(unused_variables)]
 pub async fn with_exchange<V: crate::exchange::ExchangeVisitor>(id: &str, config: Option<crate::Value>, visitor: V) -> Option<V::Output> {
     match id {
         #[cfg(feature = "alpaca")]

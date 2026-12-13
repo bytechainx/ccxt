@@ -25,16 +25,8 @@ ci-selectors-and-guards:
     - test ! -d .github/workflows || ! find .github/workflows -type f | grep -q .
     - node --test build/tests/test.pre-push.mjs build/tests/test.rust-native-tests.mjs
     - node --experimental-strip-types --test build/tests/test.release-announcement.mjs build/tests/test.released-tags.mjs
-    - |
-      if [ -f build/tests/test.rust-feature-guard.mjs ]; then
-        node --test build/tests/test.rust-feature-guard.mjs
-      fi
-      if [ -f build/tests/test.rust-ci-scope.mjs ]; then
-        node --test build/tests/test.rust-ci-scope.mjs
-      fi
-      if [ -f build/utils/rust-feature-guard.mjs ]; then
-        node build/utils/rust-feature-guard.mjs
-      fi
+    - node --test build/tests/test.rust-feature-guard.mjs build/tests/test.rust-ci-scope.mjs
+    - node build/utils/rust-feature-guard.mjs
 
 rust-verify:
   stage: test
@@ -58,16 +50,17 @@ rust-verify:
     - cargo fetch --manifest-path rust/Cargo.toml --locked
     - cargo check --locked --manifest-path rust/ccxt-common/Cargo.toml
     - cargo check --locked --manifest-path rust/ccxt-base/Cargo.toml --no-default-features
+    - cargo check --locked --manifest-path rust/ccxt/Cargo.toml --no-default-features
+    - cargo check --locked --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features
+    - cargo check --locked --manifest-path rust/ccxt-prediction/Cargo.toml --no-default-features
     - cargo clippy --locked --manifest-path rust/ccxt-common/Cargo.toml -- -D warnings
     - cargo clippy --locked --manifest-path rust/ccxt-base/Cargo.toml --no-default-features --features engine,binance,binanceusdm,binancecoinm -- -D warnings
     - cargo clippy --locked --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features --features binance,binanceusdm,binancecoinm -- -D warnings
     - cargo test --locked --jobs 4 --manifest-path rust/ccxt-common/Cargo.toml
     - cargo test --locked --jobs 4 --manifest-path rust/ccxt-base/Cargo.toml --no-default-features --features engine,binance,binanceusdm,binancecoinm
     - cargo test --locked --jobs 4 --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features --features binance,binanceusdm,binancecoinm --test binance_raw_ws
-    - |
-      if grep -Eq '^[[:space:]]*core-venues[[:space:]]*=' rust/ccxt/Cargo.toml; then
-        cargo check --locked --manifest-path rust/ccxt/Cargo.toml --no-default-features --features core-venues
-      fi
+    - cargo check --locked --manifest-path rust/ccxt/Cargo.toml --no-default-features --features core-venues
+    - cargo check --locked --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features --features core-venues
     - !reference [.sccache-stats, script]
     - |
       cat > ccxt-ci-evidence.json <<EOF

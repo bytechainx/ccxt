@@ -1,0 +1,24 @@
+[package]
+name = "ccxt-venue-hyperliquid"
+version = "4.5.96"
+edition = "2021"
+description = "CCXT – Hyperliquid REST venue crate (hyperliquid)"
+license = "MIT"
+repository = "https://github.com/ccxt/ccxt"
+homepage = "https://ccxt.com"
+
+[lib]
+name = "ccxt_venue_hyperliquid"
+path = "src/lib.rs"
+
+[features]
+default = []
+# BEGIN GENERATED FEATURES (emitted by build/rustTranspiler.ts)
+hyperliquid = []
+all = ["hyperliquid"]
+# END GENERATED FEATURES
+
+[dependencies]
+ccxt-common = { path = "../../ccxt-common", version = "4.5.96", features = ["engine"] }
+indexmap = { version = "2", features = ["serde"] }
+futures = "0.3"
