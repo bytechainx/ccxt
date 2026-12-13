@@ -1233,7 +1233,7 @@ impl Exchange {
     // established lazily by `watch()`.
     pub fn client<'a>(&mut self, url: impl Into<Option<&'a str>>) -> Value {
         match url.into() {
-            Some(url) => crate::pro::ws_client::client_value(url),
+            Some(url) => crate::pro::ws_client::client_value_for_exchange(url, self.internals.throttle.raw_ws_hook()),
             None => Value::Null,
         }
     }

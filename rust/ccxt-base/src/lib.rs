@@ -34,6 +34,9 @@ pub mod prediction;
 #[cfg(feature = "engine")]
 pub mod exchanges;
 
+#[cfg(all(feature = "engine", feature = "binance"))]
+pub mod binance_lossless;
+
 #[cfg(not(feature = "engine"))]
 pub mod exchanges {
     // empty until transpiled-base feature is enabled

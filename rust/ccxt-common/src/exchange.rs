@@ -29,6 +29,8 @@ use sha1::Sha1;
 use md5::Md5;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use crate::{Value, ExchangeError, Result};
+use crate::raw_payload::emit_raw_response;
+pub use crate::raw_payload::{RawPayload, RawResponseHook, RawResponseKind};
 
 
 /// Callback type used by derived exchanges to provide their `describe()` data.
@@ -84,6 +86,8 @@ pub fn take_http_timings() -> (u64, u64, u64) {
 // held across the sleep and the bucket refill is never observed half-applied.
 pub struct ThrottleHandle {
     tx: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<ThrottleJob>>,
+    raw_response_hook: Option<RawResponseHook>,
+    raw_ws_hook: Option<crate::pro::ws_client::RawWsHook>,
 }
 
 struct ThrottleJob {
@@ -95,7 +99,13 @@ struct ThrottleJob {
 }
 
 impl Default for ThrottleHandle {
-    fn default() -> Self { ThrottleHandle { tx: std::sync::OnceLock::new() } }
+    fn default() -> Self {
+        ThrottleHandle {
+            tx: std::sync::OnceLock::new(),
+            raw_response_hook: None,
+            raw_ws_hook: None,
+        }
+    }
 }
 
 impl ThrottleHandle {
@@ -133,6 +143,25 @@ impl ThrottleHandle {
         if self.sender().send(job).is_err() { return; }
         let _ = done.await;
     }
+
+    pub(crate) fn set_raw_response_hook(&mut self, hook: Option<RawResponseHook>) {
+        crate::pro::ws_client::RawWsHook::set(&mut self.raw_ws_hook, hook.clone());
+        self.raw_response_hook = hook;
+    }
+
+    pub(crate) fn raw_response_hook(&self) -> Option<&RawResponseHook> {
+        self.raw_response_hook.as_ref()
+    }
+
+    pub(crate) fn raw_ws_hook(&self) -> Option<&crate::pro::ws_client::RawWsHook> {
+        self.raw_ws_hook.as_ref()
+    }
+}
+
+/// 关闭与开启 raw hook 两条 REST 路径共用的响应体解码：剥离可选 UTF-8 BOM 并做有损 UTF-8 转换。
+pub(crate) fn decode_rest_body(bytes: &[u8]) -> String {
+    let stripped = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    String::from_utf8_lossy(stripped).into_owned()
 }
 
 fn now_ms() -> i64 {
@@ -1448,6 +1477,12 @@ fn ws_string_list(v: &Value) -> Vec<String> {
 }
 
 pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
+    /// 为当前实例安装或清除 REST 与 WebSocket 解码前回调。
+    /// 构造时默认关闭。克隆实例需要各自安装回调。
+    fn set_raw_response_hook(&mut self, hook: Option<RawResponseHook>) {
+        self.internals.throttle.set_raw_response_hook(hook);
+    }
+
     fn fetch(&mut self, url: Value, optional_args: &[Value]) -> impl ::std::future::Future<Output = Value> + Send { async move {
         let url_str = match &url { Value::Str(s) => s.to_string(), _ => crate::runtime::stringify_param(&url).into() };
         let method = optional_args.get(0).cloned().unwrap_or(Value::Str("GET".into()));
@@ -1509,7 +1544,10 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
             }).collect(),
             _ => Vec::new(),
         };
-        let client = match crate::pro::ws_client::ensure_client_with_options(&url, &__ws_headers, __ws_proxy, __decompress_binary, self.validates_server_ssl()).await {
+        let client = match crate::pro::ws_client::ensure_client_for_exchange(
+            &url, &__ws_headers, __ws_proxy, __decompress_binary, self.validates_server_ssl(),
+            self.internals.throttle.raw_ws_hook(),
+        ).await {
             Ok(c) => c,
             Err(e) => panic!("{}", e),
         };
@@ -1542,13 +1580,12 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
         crate::runtime::add_element_to_object(
             &mut self.clients,
             &Value::Str(url.clone().into()),
-            crate::pro::ws_client::client_value(&url),
+            client.to_client_value(),
         );
-        // If an ancestor ws_run on this task is already driving `url`, don't
-        // start a nested loop — the subscribe frame was sent above; report the
-        // current settled state and let the outer loop resolve `hashes`.
+        // 按实例连接键（而非裸 URL）判定嵌套驱动，避免同 URL 的不同采集实例跳过各自收包循环。
+        let drive_key = client.registry_key().to_owned();
         let driving = WS_DRIVEN_URLS
-            .try_with(|v| v.iter().any(|u| u == &url))
+            .try_with(|v| v.iter().any(|k| k == &drive_key))
             .unwrap_or(false);
         if driving {
             return match client.take_settled(&hashes) {
@@ -1556,13 +1593,13 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
                 _ => Value::Null,
             };
         }
-        // Mark `url` for the duration of this drive so a nested watch on the same
-        // url takes the branch above. The inner scope carries the ancestors' urls
-        // plus this one, and restores the outer set on the way out.
-        let mut urls = WS_DRIVEN_URLS.try_with(|v| v.clone()).unwrap_or_default();
-        urls.push(url.clone());
+        // Mark `drive_key` for the duration of this drive so a nested watch on the
+        // same instance connection takes the branch above. The inner scope carries
+        // the ancestors' keys plus this one, and restores the outer set on the way out.
+        let mut keys = WS_DRIVEN_URLS.try_with(|v| v.clone()).unwrap_or_default();
+        keys.push(drive_key);
         WS_DRIVEN_URLS
-            .scope(urls, self.ws_drive_loop(client, hashes, url.clone()))
+            .scope(keys, self.ws_drive_loop(client, hashes, url.clone()))
             .await
     } }
 
@@ -1654,7 +1691,7 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
                 eprintln!("[wsmsg] {}", s.chars().take(n).collect::<String>());
             }
             let mut client_handle = crate::pro::ws_client::ClientHandle::from_value(
-                crate::pro::ws_client::client_value(&url));
+                client.to_client_value());
             self.ws_handle_message(&mut client_handle, msg).await;
         }
     } }
@@ -1817,7 +1854,11 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
         }
         let response_headers_value = Value::Map(response_headers.into_iter().collect());
         self.last_response_headers = response_headers_value.clone();
-        let text   = resp.text().await?;
+        let body = resp.bytes().await?;
+        if let Some(hook) = self.internals.throttle.raw_response_hook() {
+            emit_raw_response(hook, RawResponseKind::Rest { status }, &body);
+        }
+        let text = decode_rest_body(&body);
         timings_add(0, __http_t0.elapsed().as_nanos() as u64, 0);
         if self.is_verbose() {
             eprintln!("[ccxt] ← {status} {} bytes", text.len());
@@ -3189,6 +3230,59 @@ mod http_error_tests {
         let mut core = BaseCore::new(Exchange::new(None));
         let error = fetch_error(&mut core, url).await;
         assert!(error.contains("ExchangeError"), "{error}");
+    }
+
+    fn serve_once_bytes(status_line: &'static str, body: &'static [u8]) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            let head = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len(),
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(body).unwrap();
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn rest_raw_hook_on_and_off_share_utf8_bom_decoding() {
+        use std::sync::{Arc, Mutex};
+
+        const BOM_JSON: &[u8] = b"\xEF\xBB\xBF{\"lastUpdateId\":9007199254740993,\"ok\":true}";
+
+        let mut core_off = BaseCore::new(Exchange::new(None));
+        let url_off = serve_once_bytes("200 OK", BOM_JSON);
+        let without_hook = core_off
+            .fetch_typed(&url_off, "GET", Default::default(), None)
+            .await
+            .unwrap();
+
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&captured);
+        let mut core_on = BaseCore::new(Exchange::new(None));
+        core_on.set_raw_response_hook(Some(Arc::new(move |kind, payload| {
+            seen.lock().unwrap().push((kind, payload.bytes().to_vec()));
+        })));
+        let url_on = serve_once_bytes("200 OK", BOM_JSON);
+        let with_hook = core_on
+            .fetch_typed(&url_on, "GET", Default::default(), None)
+            .await
+            .unwrap();
+
+        assert_eq!(without_hook, with_hook);
+        assert_eq!(
+            crate::get_value(&with_hook, &Value::Str("lastUpdateId".into())),
+            Value::Int(9_007_199_254_740_993)
+        );
+        assert_eq!(
+            *captured.lock().unwrap(),
+            vec![(crate::RawResponseKind::Rest { status: 200 }, BOM_JSON.to_vec())]
+        );
     }
 }
 
