@@ -33,9 +33,15 @@ function reconcile(candidate) {
     const name = `ccxt ${candidate.ref} ${candidate.sha}`;
     const search = new URLSearchParams({ ref: controlRef, sha: controlSha, name, source: 'api', per_page: '1' });
     const [existing] = gl(`pipelines?${search}`);
-    const pipeline = existing ?? gl('pipeline', { ref: controlRef, inputs: {
+    const { id } = existing ?? gl('pipeline', { ref: controlRef, inputs: {
         source_ref: candidate.ref, source_sha: candidate.sha, base_branch: candidate.base,
     } });
+    // Creation may return before GitLab assigns the workflow name. Retry a missing name only.
+    let pipeline = gl(`pipelines/${id}`);
+    for (let attempt = 0; !pipeline.name && attempt < 3; attempt++) {
+        execFileSync('sleep', ['1']);
+        pipeline = gl(`pipelines/${id}`);
+    }
     if (pipeline.sha !== controlSha || pipeline.ref !== controlRef || pipeline.name !== name) {
         throw new Error(`GitLab pipeline ${pipeline.id} did not match the requested control and source revisions`);
     }

@@ -56,11 +56,14 @@ platforms=()
 for label in self-hosted linux x64 javascript python php csharp java go rust ubuntu-latest; do
   platforms+=(-P "$label=-self-hosted")
 done
+# act passes its configured port to upload/download actions, so port 0 cannot be used.
+# Ask the kernel for a free loopback port on runners sharing a network namespace.
+artifact_port=$(node -e 'const s=require("node:net").createServer(); s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
 # Host mode here means the disposable job container. Artifacts stay local between build and live-tests.
 env -i PATH="$PATH" HOME="$scratch/home" LANG=C.UTF-8 \
   "$scratch/tools/act" "$kind" "${platforms[@]}" --defaultbranch main \
   --container-daemon-socket=- --container-options-policy=restrict \
   --env-file=/dev/null --secret-file=/dev/null --var-file=/dev/null \
   --cache-server-addr=127.0.0.1 --artifact-server-addr=127.0.0.1 \
-  --artifact-server-path="$scratch/artifacts" --eventpath="$scratch/event.json" \
+  --artifact-server-port="$artifact_port" --artifact-server-path="$scratch/artifacts" --eventpath="$scratch/event.json" \
   --env ImageOS=ubuntu22 --workflows="$workflow"
