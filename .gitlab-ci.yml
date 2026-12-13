@@ -1,0 +1,28 @@
+workflow:
+  rules:
+    - if: '$CI_PROJECT_PATH == "xhyperium/ccxt" && $CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == "push"'
+      when: never
+    - if: '$CI_PROJECT_PATH == "xhyperium/ccxt" && $CI_COMMIT_BRANCH'
+
+default:
+  image: git.xhyperium.com:5050/xhyperium/workspace/base/node@sha256:69c6e263db01e9946c7743bbbe9f7b1ba0df384d27ec09e08e5832d6acd3daf3
+  tags: [ci-github]
+  interruptible: true
+
+mcp:
+  rules:
+    - changes:
+        - mcp/**/*
+        - .gitlab-ci.yml
+  script:
+    - cd mcp
+    - npm ci
+    - npm run build
+    - npm test
+    - npm pack --dry-run
+
+ci-selectors:
+  script:
+    - node --test build/tests/test.pre-push.mjs build/tests/test.rust-native-tests.mjs
+    - node --experimental-strip-types --test build/tests/test.release-announcement.mjs build/tests/test.released-tags.mjs
