@@ -2486,8 +2486,7 @@ pub(crate) fn book_reset(book: &mut Value, snapshot: Value) {
             Value::Float(f) => Some(f as i64),
             _ => None,
         };
-        let dt = ts.and_then(|n| chrono::DateTime::<chrono::Utc>::from_timestamp_millis(n)
-            .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)));
+        let dt = ts.and_then(crate::datetime_compat::format_rfc3339_millis);
         book_meta_set(id, "timestamp", ts.map(Value::Int).unwrap_or(Value::Null));
         book_meta_set(id, "datetime",  dt.map(|s| Value::Str(s.into())).unwrap_or(Value::Null));
         book_meta_set(id, "nonce",     crate::get_value(&snapshot, &Value::Str("nonce".into())));

@@ -11,6 +11,7 @@
 extern crate self as k256;
 extern crate self as rsa;
 mod crypto_compat;
+pub(crate) mod datetime_compat;
 pub(crate) use crypto_compat::{ecdsa, pkcs1v15};
 pub(crate) use rand_core;
 pub(crate) use rsa_backend::{pkcs1, pkcs8, signature, Pkcs1v15Encrypt, PrivateKey as RsaPrivateKey};
