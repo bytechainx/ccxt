@@ -1,22 +1,94 @@
 //! [INPUT]: 依赖 tokio-tungstenite、rustls 与 ws_client 连接状态注册表
-//! [OUTPUT]: 提供 WebSocket 拨号、TLS/代理握手、读写与保活后台任务
-//! [POS]: ws_client 的网络传输子模块，在解码/解压前触发 raw_hook::observe_raw
+//! [OUTPUT]: 提供 WebSocket 拨号、有界读写、保活与代次级失败传播
+//! [POS]: ws_client 的网络传输子模块，在解码/解压前派发原始帧
 //! [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
-use tokio_tungstenite::tungstenite::Message;
+use tokio::sync::mpsc::error::TrySendError;
+use tokio_tungstenite::tungstenite::{error::ProtocolError, Error as WsError, Message};
 
 use super::{
-    bump, ensure_slot_for_exchange, now_ms, observe_raw, parse_binary, parse_raw_binary,
-    parse_text, ClientState, RawWsHook,
+    bump, ensure_slot_for_exchange, now_ms, parse_binary, parse_raw_binary, parse_text, ClientCore,
+    ClientState, RawWsHook,
 };
-use crate::RawResponseKind;
+use crate::Value;
+
+const CLOSED: &str = "[NetworkError] websocket connection closed";
+const SEND_FAILED: &str = "[NetworkError] websocket send failed";
+
+impl ClientCore {
+    fn try_send(&mut self, message: Message) -> Result<(), &'static str> {
+        if self.closed {
+            return Err(self.handle.connection_failure().unwrap_or(CLOSED));
+        }
+        let failure = match self.outgoing.try_send(message) {
+            Ok(()) => return Ok(()),
+            Err(TrySendError::Full(_)) => "[NetworkError] websocket outgoing queue overflow",
+            Err(TrySendError::Closed(_)) => SEND_FAILED,
+        };
+        self.fail(failure);
+        Err(failure)
+    }
+}
+
+impl ClientState {
+    /// Enqueue a text message without waiting for socket capacity.
+    /// Overflow returns a network error and closes this connection epoch.
+    /// Queues default to 1024 messages per connection. Exchanges can configure
+    /// the limit for new connections with `set_ws_max_queued_messages`.
+    pub fn try_send_text(&self, text: String) -> Result<(), &'static str> {
+        if std::env::var("CCXT_WS_DEBUG").is_ok() {
+            eprintln!("[wssend] {}", text.chars().take(200).collect::<String>());
+        }
+        self.with_current(move |core| {
+            if core.mock && !core.closed {
+                core.mock_sent.push(parse_text(&text));
+                return Ok(());
+            }
+            core.try_send(Message::Text(text))
+        })
+        .unwrap_or_else(|| Err(self.connection_failure().unwrap_or(CLOSED)))
+    }
+
+    pub fn send_text(&self, text: String) -> bool {
+        self.try_send_text(text).is_ok()
+    }
+}
+
+pub(super) fn dispatch_data(
+    state: &ClientState,
+    message: Message,
+    decompress_binary: bool,
+) -> bool {
+    let value = match message {
+        Message::Text(text) => parse_text(&text),
+        Message::Binary(bytes) if decompress_binary => parse_binary(&bytes),
+        Message::Binary(bytes) => parse_raw_binary(&bytes),
+        _ => return true,
+    };
+    state
+        .with_current(move |core| {
+            if core.closed {
+                return false;
+            }
+            if core.incoming.len() >= core.outgoing.max_capacity() {
+                core.fail("[NetworkError] websocket incoming queue overflow");
+                return false;
+            }
+            core.incoming.push_back(value);
+            bump(core);
+            true
+        })
+        .unwrap_or(false)
+}
 
 /// Who dials a slot's socket: the store elects exactly one caller.
 enum ConnectClaim {
     Connected,
+    Closed,
     Wait,
     Claimed,
 }
@@ -104,7 +176,9 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAnyServerCert {
 }
 
 /// `None` keeps tungstenite's default (webpki roots, full verification).
-fn tls_connector(validate_server_ssl: bool) -> Result<Option<tokio_tungstenite::Connector>, String> {
+fn tls_connector(
+    validate_server_ssl: bool,
+) -> Result<Option<tokio_tungstenite::Connector>, String> {
     if validate_server_ssl {
         return Ok(None);
     }
@@ -237,7 +311,9 @@ pub(crate) async fn ensure_client_for_exchange(
     loop {
         let mut rx = state.waiter();
         match state.with_current(|c| {
-            if c.connected {
+            if c.closed {
+                ConnectClaim::Closed
+            } else if c.connected {
                 ConnectClaim::Connected
             } else if c.connecting {
                 ConnectClaim::Wait
@@ -247,33 +323,45 @@ pub(crate) async fn ensure_client_for_exchange(
             }
         }) {
             Some(ConnectClaim::Connected) => return Ok(state),
+            Some(ConnectClaim::Closed) | None => {
+                return Err(state.take_failure().map(str::to_owned).unwrap_or_else(|| {
+                    format!("[NetworkError] ws {url} client was closed or replaced")
+                }));
+            }
             Some(ConnectClaim::Claimed) => break,
             Some(ConnectClaim::Wait) => {
                 if rx.changed().await.is_err() {
                     return Err(format!("[NetworkError] ws {url} client owner is gone"));
                 }
             }
-            None => return Err(format!("[NetworkError] ws {url} client was replaced")),
         }
     }
     let claim = ConnectGuard(&state);
-    let ws = match tls_connector(validate_server_ssl) {
-        Ok(connector) => match proxy.as_deref().filter(|p| !p.is_empty()) {
-            Some(p) => connect_via_proxy(url, headers, p, connector).await,
-            None => match upgrade_request(url, headers) {
-                Ok(req) => {
-                    tokio_tungstenite::connect_async_tls_with_config(req, None, false, connector)
-                        .await
-                        .map(|(ws, _resp)| ws)
-                        .map_err(|e| format!("[NetworkError] ws connect {url}: {e}"))
-                }
-                Err(e) => Err(e),
-            },
-        },
-        Err(e) => Err(e),
-    }?;
+    let closed_error = || {
+        state
+            .take_failure()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("[NetworkError] ws {url} client was closed or replaced"))
+    };
+    let mut shutdown = state.shutdown.clone();
+    let ws = tokio::select! {
+        biased;
+        _ = shutdown.wait_for(|closed| *closed) => return Err(closed_error()),
+        result = async {
+            let connector = tls_connector(validate_server_ssl)?;
+            if let Some(proxy) = proxy.as_deref().filter(|p| !p.is_empty()) {
+                connect_via_proxy(url, headers, proxy, connector).await
+            } else {
+                let request = upgrade_request(url, headers)?;
+                tokio_tungstenite::connect_async_tls_with_config(request, None, false, connector)
+                    .await
+                    .map(|(ws, _)| ws)
+                    .map_err(|e| format!("[NetworkError] ws connect {url}: {e}"))
+            }
+        } => result?,
+    };
     let (mut write, mut read) = ws.split();
-    let mut rx = state
+    let mut outgoing = state
         .with_current(|core| {
             if core.closed {
                 return None;
@@ -286,83 +374,99 @@ pub(crate) async fn ensure_client_for_exchange(
             Some(receiver)
         })
         .flatten()
-        .ok_or_else(|| format!("[NetworkError] ws {url} slot has no writer channel"))?;
+        .ok_or_else(closed_error)?;
     drop(claim);
 
-    let (reader_stopped, mut stop_writer) = tokio::sync::oneshot::channel();
+    let raw_frames = raw_scope
+        .map(|scope| scope.frame_queue(state.clone(), outgoing.max_capacity(), decompress_binary));
+    let writer = state.clone();
     tokio::spawn(async move {
-        loop {
-            let outgoing = tokio::select! {
-                biased;
-                _ = &mut stop_writer => None,
-                message = rx.recv() => message,
-            };
-            let Some(msg) = outgoing else { break };
-            if write.send(msg).await.is_err() {
-                break;
-            }
+        let mut shutdown = writer.shutdown.clone();
+        tokio::select! {
+            biased;
+            _ = shutdown.wait_for(|closed| *closed) => {}
+            _ = async {
+                while let Some(message) = outgoing.recv().await {
+                    if *writer.shutdown.borrow() {
+                        break;
+                    }
+                    if write.send(message).await.is_err() {
+                        writer.fail(SEND_FAILED);
+                        break;
+                    }
+                }
+            } => {}
         }
-        let _ = write.close().await;
+        drop(outgoing);
+        // A stalled peer may also prevent flushing the close frame.
+        let _ = tokio::time::timeout(Duration::from_secs(1), write.close()).await;
     });
 
-    // 接收任务在 JSON 解码或 binary 解压之前交付重组后的消息体。
-    let st = state.clone();
-    let mut raw_hook = raw_scope.map(RawWsHook::subscribe);
+    let reader = state.clone();
     tokio::spawn(async move {
+        let mut shutdown = reader.shutdown.clone();
         loop {
-            let received = match raw_hook.as_mut() {
-                Some(hook) => tokio::select! {
-                    biased;
-                    update = hook.changed() => {
-                        if update.is_err() { break; }
-                        continue;
-                    }
-                    frame = read.next() => frame,
-                },
-                None => read.next().await,
+            let frame = tokio::select! {
+                biased;
+                _ = shutdown.wait_for(|closed| *closed) => break,
+                frame = read.next() => frame,
             };
-            let Some(frame) = received else { break };
             match frame {
-                Ok(Message::Text(text)) => {
-                    observe_raw(
-                        raw_hook.as_ref(),
-                        RawResponseKind::WebSocketText,
-                        text.as_bytes(),
-                    );
-                    st.push_incoming(parse_text(&text));
+                Some(Ok(message @ (Message::Text(_) | Message::Binary(_)))) => {
+                    if let Some(raw_frames) = &raw_frames {
+                        if let Err(error) = raw_frames.try_send(message) {
+                            reader.fail(match error {
+                                TrySendError::Full(_) => {
+                                    "[NetworkError] websocket raw frame queue overflow"
+                                }
+                                TrySendError::Closed(_) => {
+                                    "[NetworkError] websocket raw frame dispatch closed"
+                                }
+                            });
+                            break;
+                        }
+                    } else if !dispatch_data(&reader, message, decompress_binary) {
+                        break;
+                    }
                 }
-                Ok(Message::Binary(bytes)) => {
-                    observe_raw(raw_hook.as_ref(), RawResponseKind::WebSocketBinary, &bytes);
-                    let parsed = if decompress_binary {
-                        parse_binary(&bytes)
-                    } else {
-                        parse_raw_binary(&bytes)
-                    };
-                    st.push_incoming(parsed);
+                Some(Ok(Message::Pong(_))) => reader.on_pong(),
+                // TCP EOF can follow valid frames without a WebSocket close handshake.
+                Some(Ok(Message::Close(_)))
+                | Some(Err(WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake)))
+                | None => break,
+                Some(Err(error)) => {
+                    reader.fail(match error {
+                        WsError::Capacity(_) => {
+                            "[NetworkError] websocket receive capacity overflow"
+                        }
+                        _ => "[NetworkError] websocket receive failed",
+                    });
+                    break;
                 }
-                Ok(Message::Pong(_)) => {
-                    st.with_current(|core| core.last_pong_ms = now_ms());
-                }
-                Ok(Message::Ping(_)) => {}
-                Ok(Message::Close(_)) | Err(_) => break,
                 _ => {}
             }
         }
-        st.with_current(|c| {
-            c.connected = false;
-            c.closed = true;
-            bump(c);
-        });
-        let _ = reader_stopped.send(());
+        // On peer close or EOF, let the raw dispatcher drain before closing the epoch.
+        if raw_frames.is_none() {
+            reader.with_current(ClientCore::close);
+        }
     });
 
-    let st2 = state.clone();
+    let keepalive = state.clone();
     tokio::spawn(async move {
-        let mut iv = tokio::time::interval(std::time::Duration::from_secs(30));
-        iv.tick().await;
+        let mut shutdown = keepalive.shutdown.clone();
+        let mut interval = tokio::time::interval(Duration::from_secs(30));
+        interval.tick().await;
         loop {
-            iv.tick().await;
-            if !st2.send_ping() {
+            tokio::select! {
+                biased;
+                _ = shutdown.wait_for(|closed| *closed) => break,
+                _ = interval.tick() => {}
+            }
+            if !keepalive
+                .with_current(|core| core.try_send(Message::Ping(Vec::new())).is_ok())
+                .unwrap_or(false)
+            {
                 break;
             }
         }

@@ -146,6 +146,22 @@ async fn binance_rest_captures_each_product_line_before_decode() {
 }
 
 #[tokio::test]
+async fn binance_rest_propagates_raw_hook_failure_before_returning_market_data() {
+    let (urls, server) = serve_once("200 OK", DEPTH, false, "/api/v3/depth").await;
+    let mut exchange = Binance::new(None);
+    exchange.urls = urls;
+    exchange.set_raw_response_hook(Some(Arc::new(|kind, raw| {
+        assert_eq!(kind, RawResponseKind::Rest { status: 200 });
+        assert_eq!(raw.bytes(), DEPTH);
+        panic!("failed to record REST receipt");
+    })));
+    let result = call_typed(exchange.public_get_depth(&[])).await;
+    let error = result.expect_err("a failed hook must prevent the decoded response");
+    assert!(error.to_string().contains("failed to record REST receipt"));
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn binance_rest_captures_invalid_utf8_and_http_errors_with_opt_in_isolation() {
     const INVALID: &[u8] = b"{\"broken\":\xff";
     const RATE_LIMIT: &[u8] = b"{\"code\":-1003,\"msg\":\"Too many requests\"}\n";
@@ -176,17 +192,18 @@ async fn binance_rest_captures_invalid_utf8_and_http_errors_with_opt_in_isolatio
     exchange.public_get_depth(&[]).await;
     server.await.unwrap();
 
-    let receipts = receipts.lock().unwrap();
-    assert_eq!(receipts.len(), 2);
-    assert_eq!(receipts[0].0, RawResponseKind::Rest { status: 200 });
-    assert_eq!(receipts[0].1, INVALID);
-    assert!(RawPayload::new(&receipts[0].1).json().is_err());
-    assert_eq!(receipts[1].0, RawResponseKind::Rest { status: 429 });
-    assert_eq!(receipts[1].1, RATE_LIMIT);
-    drop(receipts);
+    {
+        let receipts = receipts.lock().unwrap();
+        assert_eq!(receipts.len(), 2);
+        assert_eq!(receipts[0].0, RawResponseKind::Rest { status: 200 });
+        assert_eq!(receipts[0].1, INVALID);
+        assert!(RawPayload::new(&receipts[0].1).json().is_err());
+        assert_eq!(receipts[1].0, RawResponseKind::Rest { status: 429 });
+        assert_eq!(receipts[1].1, RATE_LIMIT);
+    }
 
     // M1 对照：带 UTF-8 BOM 的 JSON 在关闭与开启 hook 时返回一致解析结果，hook 收到含 BOM 完整原字节。
-    const BOM_DEPTH: &[u8] = b"\xEF\xBB\xBF{\"lastUpdateId\":9007199254740993,\"bids\":[],\"asks\":[]}";
+    const BOM_DEPTH: &[u8] = b"\xEF\xBB\xBF{\"lastUpdateId\":9007199254740993,\"bids\":[[\"1.000000000000000001\",\"2\"]],\"asks\":[]}";
     let (urls, server) = serve_once("200 OK", BOM_DEPTH, false, "/api/v3/depth").await;
     let mut off_exchange = Binance::new(None);
     off_exchange.urls = urls;
@@ -210,4 +227,16 @@ async fn binance_rest_captures_invalid_utf8_and_http_errors_with_opt_in_isolatio
     assert_eq!(bom_receipts.len(), 1);
     assert_eq!(bom_receipts[0].0, RawResponseKind::Rest { status: 200 });
     assert_eq!(bom_receipts[0].1, BOM_DEPTH);
+    let raw = RawPayload::new(&bom_receipts[0].1);
+    let info = raw
+        .json()
+        .expect("the recorded REST body must be readable losslessly");
+    assert_eq!(info.lexeme().as_bytes(), &BOM_DEPTH[3..]);
+    assert_eq!(
+        info.pointer("/bids/0/0")
+            .unwrap()
+            .decimal_lexeme()
+            .as_deref(),
+        Some("1.000000000000000001")
+    );
 }

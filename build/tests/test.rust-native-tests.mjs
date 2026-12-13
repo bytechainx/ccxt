@@ -25,6 +25,11 @@ test('runtime, generator, shared base and dependency changes select native tests
     ]) assert.equal(needsRustNativeTests([file]), true, file);
 });
 
+test('Pro tests and the Pro manifest select native tests', () => {
+    assert.equal(needsRustNativeTests(['rust/ccxt-pro/tests/binance_d7_negatives_ws.rs']), true);
+    assert.equal(needsRustNativeTests(['rust/ccxt-pro/Cargo.toml']), true);
+});
+
 test('gitlab pipeline runs native rust checks, clippy and regression tests', () => {
     const pipeline = fs.readFileSync(new URL('../../.gitlab-ci.yml', import.meta.url), 'utf8');
     const selectorsJob = pipeline.split(/^ci-selectors-and-guards:\s*\n/m)[1]?.split(/\n[a-z0-9_-]+:\s*\n/)[0];
@@ -47,7 +52,7 @@ test('gitlab pipeline runs native rust checks, clippy and regression tests', () 
     assert.match(rustVerifyJob, /cargo clippy --locked --manifest-path rust\/ccxt-pro\/Cargo\.toml --no-default-features --features binance,binanceusdm,binancecoinm -- -D warnings/);
     assert.match(rustVerifyJob, /cargo test --locked --jobs 4 --manifest-path rust\/ccxt-common\/Cargo\.toml/);
     assert.match(rustVerifyJob, /cargo test --locked --jobs 4 --manifest-path rust\/ccxt-base\/Cargo\.toml --no-default-features --features engine,binance,binanceusdm,binancecoinm/);
-    assert.match(rustVerifyJob, /cargo test --locked --jobs 4 --manifest-path rust\/ccxt-pro\/Cargo\.toml --no-default-features --features binance,binanceusdm,binancecoinm --test binance_raw_ws/);
+    assert.match(rustVerifyJob, /cargo test --locked --jobs 4 --manifest-path rust\/ccxt-pro\/Cargo\.toml --no-default-features --features binance,binanceusdm,binancecoinm --test binance_raw_ws --test binance_d7_negatives_ws/);
     assert.match(rustVerifyJob, /cargo check --locked --manifest-path rust\/ccxt\/Cargo\.toml --no-default-features --features core-venues/);
     assert.match(rustVerifyJob, /cargo check --locked --manifest-path rust\/ccxt-pro\/Cargo\.toml --no-default-features --features core-venues/);
 });

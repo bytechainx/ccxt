@@ -46,12 +46,11 @@ pub enum RawResponseKind {
 }
 
 /// 在 JSON 解码前同步调用。载荷仅在调用期间有效，跨调用保存时需复制字节。
+/// 回调 panic 会阻断响应。REST 传播 panic，WS 关闭连接并向等待者报告错误。
 pub type RawResponseHook = Arc<dyn for<'a> Fn(RawResponseKind, RawPayload<'a>) + Send + Sync>;
 
 pub(crate) fn emit_raw_response(hook: &RawResponseHook, kind: RawResponseKind, bytes: &[u8]) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        hook(kind, RawPayload::new(bytes));
-    }));
+    hook(kind, RawPayload::new(bytes));
 }
 
 /// 原始载荷借用视图，保留整个应用层消息的字节。
@@ -77,11 +76,17 @@ impl<'a> RawPayload<'a> {
         Sha256::digest(self.0).into()
     }
 
-    /// 校验 RFC 8259 JSON 并借用原文切片。根值外的空白仍由 `bytes()` 保留。
+    /// 校验 RFC 8259 JSON 并借用原文切片。
+    /// 根值外的空白和可选的起始 UTF-8 BOM 仍由 `bytes()` 保留。
     pub fn json(self) -> Result<LosslessJson<'a>, RawJsonError> {
         let text = self.as_utf8().map_err(RawJsonError::InvalidUtf8)?;
         let bytes = text.as_bytes();
-        let mut pos = 0;
+        // 与 REST 投影一样接受单个起始 BOM，同时保留原始字节与错误偏移。
+        let mut pos = if bytes.starts_with(b"\xEF\xBB\xBF") {
+            3
+        } else {
+            0
+        };
         let (start, end) = parse_value(bytes, &mut pos, 0)?;
         skip_ws(bytes, &mut pos);
         if pos != bytes.len() {
@@ -666,7 +671,8 @@ mod tests {
             &b"\"\\uD800\""[..],
             &b"\"\\uDC00\""[..],
             &b"\"raw\nnewline\""[..],
-            &b"\xEF\xBB\xBF{\"bom\":1}"[..],
+            &b" \xEF\xBB\xBF{\"bom\":1}"[..],
+            &b"\xEF\xBB\xBF\xEF\xBB\xBF{\"bom\":1}"[..],
         ] {
             assert!(RawPayload::new(malformed).json().is_err(), "{malformed:?}");
         }

@@ -6,6 +6,7 @@ export function needsRustNativeTests(paths) {
         (path.startsWith('rust/ccxt-base/') && !path.endsWith('.md')) ||
         (path.startsWith('rust/ccxt-common/') && !path.endsWith('.md')) ||
         (path.startsWith('rust/venues/') && !path.endsWith('.md')) ||
+        path.startsWith('rust/ccxt-pro/tests/') ||
         path.startsWith('ts/src/base/') ||
         path.startsWith('build/rust') ||
         // Rust helpers outside the build/rust* family must be listed here.

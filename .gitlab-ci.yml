@@ -58,7 +58,7 @@ rust-verify:
     - cargo clippy --locked --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features --features binance,binanceusdm,binancecoinm -- -D warnings
     - cargo test --locked --jobs 4 --manifest-path rust/ccxt-common/Cargo.toml
     - cargo test --locked --jobs 4 --manifest-path rust/ccxt-base/Cargo.toml --no-default-features --features engine,binance,binanceusdm,binancecoinm
-    - cargo test --locked --jobs 4 --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features --features binance,binanceusdm,binancecoinm --test binance_raw_ws
+    - cargo test --locked --jobs 4 --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features --features binance,binanceusdm,binancecoinm --test binance_raw_ws --test binance_d7_negatives_ws
     - cargo check --locked --manifest-path rust/ccxt/Cargo.toml --no-default-features --features core-venues
     - cargo check --locked --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features --features core-venues
     - !reference [.sccache-stats, script]

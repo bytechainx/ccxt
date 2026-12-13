@@ -8292,10 +8292,17 @@ export class RustTranspilerBuilder {
         return out;
     }
 
+    private readRustSignatureSource(file: string): string {
+        const source = fs.readFileSync(file, 'utf8');
+        // Hand-written common modules keep same-scope items in companion files.
+        return source.replace(/^include!\("([^"\n]+\.rs)"\);$/gm, (_, included: string) =>
+            fs.readFileSync(path.join(path.dirname(file), included), 'utf8'));
+    }
+
     private extractVariadicsFromFile(path: string): Record<string, number> {
         const out: Record<string, number> = {};
         if (!fs.existsSync(path)) return out;
-        const content = fs.readFileSync(path, 'utf-8');
+        const content = this.readRustSignatureSource(path);
         // `pub` is optional: `ExchangeBase`/`ExchangeRuntime` trait methods are
         // emitted without it (review #1), and their variadic signatures still
         // need discovering so call sites fold trailing args into `&[Value]`.
@@ -12712,7 +12719,7 @@ impl std::ops::DerefMut for ${coreName} {
             const dirs = [`${RUST_BASE}/exchanges`, `${RUST_BASE}/prediction`, './rust/ccxt-common/src', './rust/ccxt-pro/src/pro', './rust/ccxt-pro/src'];
             for (const d of dirs) {
                 if (!fs.existsSync(d)) continue;
-                for (const f of fs.readdirSync(d)) if (f.endsWith('.rs')) scan(fs.readFileSync(`${d}/${f}`, 'utf8'), base);
+                for (const f of fs.readdirSync(d)) if (f.endsWith('.rs')) scan(this.readRustSignatureSource(`${d}/${f}`), base);
             }
             this._rustFnReturnTypes = base;
         }

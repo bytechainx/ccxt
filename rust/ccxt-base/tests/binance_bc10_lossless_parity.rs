@@ -113,18 +113,38 @@ async fn assert_replay(
         fixture.name
     );
     let raw = RawPayload::new(bytes);
+    assert_raw(fixture, raw);
+    let info = raw
+        .json()
+        .unwrap_or_else(|error| panic!("{} 原始 JSON 解析失败 {}", fixture.name, error));
+    let original = std::str::from_utf8(fixture.bytes).unwrap();
+    assert_eq!(info.lexeme(), original.trim(), "{} 完整 JSON", fixture.name);
+    for &(source_path, _, expected, _) in case.probes {
+        let raw_field = info
+            .pointer(source_path)
+            .unwrap_or_else(|| panic!("{} 缺少源字段 {}", fixture.name, source_path));
+        assert_eq!(
+            raw_field.lexeme(),
+            format!("\"{expected}\""),
+            "{} {} JSON 字面量",
+            fixture.name,
+            source_path
+        );
+        assert_eq!(
+            raw_field.decimal_lexeme().as_deref(),
+            Some(expected),
+            "{} {} 十进制字面量",
+            fixture.name,
+            source_path
+        );
+    }
+
     // 历史对拍传入空 market，按该口径读取 Coin-M K 线索引 5 的合约张数。
     let replay = exchange
         .parse_market_data_lossless(case.kind, raw, None, Some(case.symbol))
         .unwrap_or_else(|error| panic!("{} 解析失败 {}", fixture.name, error));
-    assert_raw(fixture, replay.raw);
-    let original = std::str::from_utf8(fixture.bytes).unwrap();
-    assert_eq!(
-        replay.info.lexeme(),
-        original.trim(),
-        "{} 完整 JSON",
-        fixture.name
-    );
+    assert_eq!(replay.raw.bytes(), raw.bytes(), "{} 伴生原文", fixture.name);
+    assert_eq!(replay.info, info, "{} 伴生 JSON", fixture.name);
 
     let normalized = replay.normalized.to_json();
     let original_json: Value = serde_json::from_slice(fixture.bytes).unwrap();
@@ -188,25 +208,7 @@ async fn assert_replay(
         fixture.name
     );
 
-    for &(source_path, result_path, expected, legacy) in case.probes {
-        let raw_field = replay
-            .info
-            .pointer(source_path)
-            .unwrap_or_else(|| panic!("{} 缺少源字段 {}", fixture.name, source_path));
-        assert_eq!(
-            raw_field.lexeme(),
-            format!("\"{expected}\""),
-            "{} {} JSON 字面量",
-            fixture.name,
-            source_path
-        );
-        assert_eq!(
-            raw_field.decimal_lexeme().as_deref(),
-            Some(expected),
-            "{} {} 十进制字面量",
-            fixture.name,
-            source_path
-        );
+    for &(_, result_path, _, legacy) in case.probes {
         let normalized_value = entry
             .pointer(result_path)
             .and_then(Value::as_f64)
