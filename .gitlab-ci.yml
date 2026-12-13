@@ -6,8 +6,12 @@ spec:
     source_sha:
       default: ''
       regex: '^($|[0-9a-f]{40})$'
+    base_branch:
+      default: 'main'
+      regex: '^[A-Za-z0-9][A-Za-z0-9._/-]*$'
 ---
 workflow:
+  name: 'ccxt $CCXT_SOURCE_REF $CCXT_SOURCE_SHA'
   rules:
     - if: '$CI_PROJECT_PATH != "xhyperium/ccxt"'
       when: never
@@ -19,6 +23,7 @@ workflow:
 variables:
   CCXT_SOURCE_REF: '$[[ inputs.source_ref ]]'
   CCXT_SOURCE_SHA: '$[[ inputs.source_sha ]]'
+  CCXT_BASE_BRANCH: '$[[ inputs.base_branch ]]'
 
 default:
   image: git.xhyperium.com:5050/xhyperium/workspace/base/node@sha256:69c6e263db01e9946c7743bbbe9f7b1ba0df384d27ec09e08e5832d6acd3daf3
