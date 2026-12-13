@@ -345,9 +345,7 @@ impl Value {
             Value::Str(h) => h.to_string(),
             _ => return crate::pro::ws_client::Flight::default(),
         };
-        let url = crate::pro::ws_client::client_key_of(self);
-        let led = url.as_deref().is_some_and(|u| crate::pro::ws_client::begin_flight(u, &hash));
-        crate::pro::ws_client::Flight { url, hash: Some(hash), led, entry: false }
+        crate::pro::ws_client::open_flight(self, hash)
     }
     /// Field accessor: `cache.hashmap` — same as the WS Cache marker's
     /// hashmap sub-dict. Some transpiled WS code reads this directly
@@ -1027,8 +1025,8 @@ pub fn get_map_value(m: &HashMap<String, Value>, key: &Value) -> Value {
             if (k == "subscriptions" || k == "futures")
                 && m.contains_key("subscriptions") && m.contains_key("futures")
             {
-                if let Some(key) = crate::pro::ws_client::client_key_from_fields(m) {
-                    return crate::pro::ws_client::client_field_live(key, k);
+                if let Some(field) = crate::pro::ws_client::client_field_live(m, k) {
+                    return field;
                 }
             }
             // Snapshot value wins WHEN PRESENT AND NON-NULL. Tests that
@@ -1987,32 +1985,36 @@ pub(crate) fn book_cache_len_of(m: &HashMap<String, Value>) -> Option<usize> {
 }
 
 /// If `m` is a tagged live-subscriptions snapshot, apply `client.subscriptions
-/// [key] = val` to the live WS client and return true.
+/// [key] = val` to the matching generation.
 pub(crate) fn try_ws_subs_write(m: &HashMap<String, Value>, key: &str, val: &Value) -> bool {
-    if key == "__ws_subs_url" { return false; }
-    if let Some(Value::Str(url)) = m.get("__ws_subs_url") {
-        crate::pro::ws_client::value_subs_insert(url, key, val.clone());
+    if matches!(key, "__ws_subs_url" | "__ws_client_epoch") { return false; }
+    if let (Some(Value::Str(url)), Some(Value::Int(epoch))) =
+        (m.get("__ws_subs_url"), m.get("__ws_client_epoch"))
+    {
+        crate::pro::ws_client::value_subs_insert(url, *epoch, key, val.clone());
         return true;
     }
     false
 }
 
-/// If `m` is a tagged subscription dict (`__ws_sub_ref`), persist a field write
-/// `subscription[key] = val` to the live WS client and return true.
+/// If `m` is a tagged subscription dict, persist the field on its generation.
 pub(crate) fn try_ws_sub_field_write(m: &HashMap<String, Value>, key: &str, val: &Value) -> bool {
-    if key == "__ws_sub_ref" { return false; }
-    if let Some(Value::Str(subref)) = m.get("__ws_sub_ref") {
-        crate::pro::ws_client::value_sub_field_write(subref, key, val.clone());
+    if matches!(key, "__ws_sub_ref" | "__ws_client_epoch") { return false; }
+    if let (Some(Value::Str(subref)), Some(Value::Int(epoch))) =
+        (m.get("__ws_sub_ref"), m.get("__ws_client_epoch"))
+    {
+        crate::pro::ws_client::value_sub_field_write(subref, *epoch, key, val.clone());
         return true;
     }
     false
 }
 
-/// If `m` is a tagged live-subscriptions snapshot, apply `delete
-/// client.subscriptions[key]` to the live WS client and return true.
+/// If `m` is a tagged live-subscriptions snapshot, delete the entry on its generation.
 pub(crate) fn try_ws_subs_remove(m: &HashMap<String, Value>, key: &str) -> bool {
-    if let Some(Value::Str(url)) = m.get("__ws_subs_url") {
-        crate::pro::ws_client::value_subs_remove(url, key);
+    if let (Some(Value::Str(url)), Some(Value::Int(epoch))) =
+        (m.get("__ws_subs_url"), m.get("__ws_client_epoch"))
+    {
+        crate::pro::ws_client::value_subs_remove(url, *epoch, key);
         return true;
     }
     false

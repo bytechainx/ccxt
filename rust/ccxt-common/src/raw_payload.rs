@@ -46,12 +46,11 @@ pub enum RawResponseKind {
 }
 
 /// 在 JSON 解码前同步调用。载荷仅在调用期间有效，跨调用保存时需复制字节。
+/// 回调 panic 会阻断响应。REST 传播 panic，WS 关闭连接并向等待者报告错误。
 pub type RawResponseHook = Arc<dyn for<'a> Fn(RawResponseKind, RawPayload<'a>) + Send + Sync>;
 
 pub(crate) fn emit_raw_response(hook: &RawResponseHook, kind: RawResponseKind, bytes: &[u8]) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        hook(kind, RawPayload::new(bytes));
-    }));
+    hook(kind, RawPayload::new(bytes));
 }
 
 /// 原始载荷借用视图，保留整个应用层消息的字节。

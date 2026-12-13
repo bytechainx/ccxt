@@ -531,12 +531,10 @@ pub fn in_op(obj: &Value, key: &Value) -> bool {
     }
 }
 
-/// Synthetic key that tags a live-subscriptions snapshot with its client URL
-/// (see `try_ws_subs_write`). It must never surface to transpiled code that
-/// enumerates `client.subscriptions` (upbit builds its subscribe frame from
-/// those keys), so filter it out of key/value enumeration.
+/// Registry markers must stay out of the key/value enumeration used to build
+/// subscribe frames and inspect the client handle.
 fn is_ws_internal_tag(k: &str) -> bool {
-    matches!(k, "__ws_subs_url" | "__ws_sub_ref" | "__ws_client_key")
+    matches!(k, "__ws_subs_url" | "__ws_sub_ref" | "__ws_client_key" | "__ws_client_epoch")
 }
 
 pub fn object_keys(v: &Value) -> Value {

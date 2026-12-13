@@ -146,6 +146,22 @@ async fn binance_rest_captures_each_product_line_before_decode() {
 }
 
 #[tokio::test]
+async fn binance_rest_propagates_raw_hook_failure_before_returning_market_data() {
+    let (urls, server) = serve_once("200 OK", DEPTH, false, "/api/v3/depth").await;
+    let mut exchange = Binance::new(None);
+    exchange.urls = urls;
+    exchange.set_raw_response_hook(Some(Arc::new(|kind, raw| {
+        assert_eq!(kind, RawResponseKind::Rest { status: 200 });
+        assert_eq!(raw.bytes(), DEPTH);
+        panic!("failed to record REST receipt");
+    })));
+    let result = call_typed(exchange.public_get_depth(&[])).await;
+    let error = result.expect_err("a failed hook must prevent the decoded response");
+    assert!(error.to_string().contains("failed to record REST receipt"));
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn binance_rest_captures_invalid_utf8_and_http_errors_with_opt_in_isolation() {
     const INVALID: &[u8] = b"{\"broken\":\xff";
     const RATE_LIMIT: &[u8] = b"{\"code\":-1003,\"msg\":\"Too many requests\"}\n";

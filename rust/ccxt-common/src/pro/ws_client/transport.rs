@@ -17,6 +17,7 @@ use crate::RawResponseKind;
 /// Who dials a slot's socket: the store elects exactly one caller.
 enum ConnectClaim {
     Connected,
+    Closed,
     Wait,
     Claimed,
 }
@@ -104,7 +105,9 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAnyServerCert {
 }
 
 /// `None` keeps tungstenite's default (webpki roots, full verification).
-fn tls_connector(validate_server_ssl: bool) -> Result<Option<tokio_tungstenite::Connector>, String> {
+fn tls_connector(
+    validate_server_ssl: bool,
+) -> Result<Option<tokio_tungstenite::Connector>, String> {
     if validate_server_ssl {
         return Ok(None);
     }
@@ -237,7 +240,9 @@ pub(crate) async fn ensure_client_for_exchange(
     loop {
         let mut rx = state.waiter();
         match state.with_current(|c| {
-            if c.connected {
+            if c.closed {
+                ConnectClaim::Closed
+            } else if c.connected {
                 ConnectClaim::Connected
             } else if c.connecting {
                 ConnectClaim::Wait
@@ -247,13 +252,17 @@ pub(crate) async fn ensure_client_for_exchange(
             }
         }) {
             Some(ConnectClaim::Connected) => return Ok(state),
+            Some(ConnectClaim::Closed) | None => {
+                return Err(state.take_failure().map(str::to_owned).unwrap_or_else(|| {
+                    format!("[NetworkError] ws {url} client was closed or replaced")
+                }));
+            }
             Some(ConnectClaim::Claimed) => break,
             Some(ConnectClaim::Wait) => {
                 if rx.changed().await.is_err() {
                     return Err(format!("[NetworkError] ws {url} client owner is gone"));
                 }
             }
-            None => return Err(format!("[NetworkError] ws {url} client was replaced")),
         }
     }
     let claim = ConnectGuard(&state);
@@ -325,17 +334,23 @@ pub(crate) async fn ensure_client_for_exchange(
             let Some(frame) = received else { break };
             match frame {
                 Ok(Message::Text(text)) => {
-                    observe_raw(
+                    if !observe_raw(
                         raw_hook.as_ref(),
                         RawResponseKind::WebSocketText,
                         text.as_bytes(),
-                    );
+                    ) {
+                        st.fail("[NetworkError] websocket raw response hook panicked");
+                        break;
+                    }
                     if !st.push_incoming(parse_text(&text), queue_limit) {
                         break;
                     }
                 }
                 Ok(Message::Binary(bytes)) => {
-                    observe_raw(raw_hook.as_ref(), RawResponseKind::WebSocketBinary, &bytes);
+                    if !observe_raw(raw_hook.as_ref(), RawResponseKind::WebSocketBinary, &bytes) {
+                        st.fail("[NetworkError] websocket raw response hook panicked");
+                        break;
+                    }
                     let parsed = if decompress_binary {
                         parse_binary(&bytes)
                     } else {
@@ -353,11 +368,7 @@ pub(crate) async fn ensure_client_for_exchange(
                 _ => {}
             }
         }
-        st.with_current(|c| {
-            c.connected = false;
-            c.closed = true;
-            bump(c);
-        });
+        st.with_current(super::ClientCore::close);
         let _ = reader_stopped.send(());
     });
 

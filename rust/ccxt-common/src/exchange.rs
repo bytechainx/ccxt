@@ -1617,10 +1617,9 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
             .try_with(|v| v.iter().any(|k| k == &drive_key))
             .unwrap_or(false);
         if driving {
-            return match client.take_settled(&hashes) {
-                Some(Ok(v)) => v,
-                _ => Value::Null,
-            };
+            return client.take_settled(&hashes)
+                .map(crate::pro::ws_client::unwrap_ws_outcome)
+                .unwrap_or(Value::Null);
         }
         // Mark `drive_key` for the duration of this drive so a nested watch on the
         // same instance connection takes the branch above. The inner scope carries
@@ -1685,16 +1684,7 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
                 }
             }
             if let Some(settled) = client.take_settled(&hashes) {
-                match settled {
-                    Ok(v) => return v,
-                    Err(e) => panic!(
-                        "{}",
-                        match &e {
-                            Value::Str(s) => s.clone(),
-                            v => crate::runtime::stringify_param(v).into(),
-                        }
-                    ),
-                }
+                return crate::pro::ws_client::unwrap_ws_outcome(settled);
             }
             // Bound the read by the earliest pending `delay` deadline, so a
             // periodic coroutine (binance's `keepAliveListenKey`) still fires
@@ -1711,7 +1701,12 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
             };
             let msg = match received {
                 Some(m) => m,
-                None => panic!("[NetworkError] {} websocket connection closed", url),
+                None => {
+                    if let Some(settled) = client.take_settled(&hashes) {
+                        return crate::pro::ws_client::unwrap_ws_outcome(settled);
+                    }
+                    panic!("[NetworkError] {} websocket connection closed", url);
+                }
             };
             if std::env::var("CCXT_WS_DEBUG").is_ok() {
                 let n: usize = std::env::var("CCXT_WS_DEBUG").ok()

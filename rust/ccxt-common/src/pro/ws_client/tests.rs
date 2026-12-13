@@ -3,6 +3,7 @@
 //! [POS]: ws_client 单元测试子模块
 //! [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
+use super::raw_hook::client_key_of;
 use super::*;
 use crate::RawResponseKind;
 use futures::{SinkExt, StreamExt};

@@ -147,8 +147,8 @@ jobs:
           cargo test --jobs 4 --manifest-path rust/ccxt-common/Cargo.toml
           # ccxt-base unit & BC-10 integration tests cover engine + Binance Spot/USD-M/COIN-M; transpiled-base would recompile every venue Core.
           cargo test --jobs 4 --manifest-path rust/ccxt-base/Cargo.toml --no-default-features --features engine,binance,binanceusdm,binancecoinm
-          cargo test --jobs 4 --manifest-path rust/ccxt-base/Cargo.toml --no-default-features --features engine,binance,binanceusdm,binancecoinm --test binance_bc10_lossless_parity --test binance_raw_rest
-          cargo test --jobs 4 --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features --features binance,binanceusdm,binancecoinm --test binance_raw_ws
+          cargo test --jobs 4 --manifest-path rust/ccxt-base/Cargo.toml --no-default-features --features engine,binance,binanceusdm,binancecoinm --test binance_bc10_lossless_parity --test binance_raw_rest --test binance_d7_negatives
+          cargo test --jobs 4 --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features --features binance,binanceusdm,binancecoinm --test binance_raw_ws --test binance_d7_negatives_ws
       - name: Cargo test gate
         if: github.ref == 'refs/heads/master' && env.important_modified == 'true'
         run: |

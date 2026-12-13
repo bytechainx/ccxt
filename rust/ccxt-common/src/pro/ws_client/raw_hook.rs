@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::watch;
 
-use super::{bump, client_op, ensure_slot_for_exchange};
+use super::{client_op, ensure_slot_for_exchange};
 use crate::raw_payload::emit_raw_response;
 use crate::{RawResponseHook, RawResponseKind, Value};
 
@@ -64,13 +64,8 @@ impl Drop for RawWsHook {
         client_op(move |store| {
             for (key, core) in store.clients.iter_mut() {
                 if key.starts_with(&prefix) {
-                    core.closed = true;
-                    core.connected = false;
-                    for slot in core.flights.values_mut() {
-                        slot.open = false;
-                    }
                     core.futures.clear();
-                    bump(core);
+                    core.close();
                 }
             }
             store.clients.retain(|key, _| !key.starts_with(&prefix));
@@ -78,15 +73,19 @@ impl Drop for RawWsHook {
     }
 }
 
-pub(crate) fn observe_raw(
+pub(super) fn observe_raw(
     hook: Option<&watch::Receiver<Option<RawResponseHook>>>,
     kind: RawResponseKind,
     bytes: &[u8],
-) {
+) -> bool {
     let current = hook.and_then(|receiver| receiver.borrow().clone());
-    if let Some(callback) = current {
-        emit_raw_response(&callback, kind, bytes);
-    }
+    current.is_none_or(|callback| {
+        // The reader task must report the failure and run its socket cleanup.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            emit_raw_response(&callback, kind, bytes);
+        }))
+        .is_ok()
+    })
 }
 
 // handle 的 `url` 保留交易所 URL，`__ws_client_key` 只用于路由私有连接。
