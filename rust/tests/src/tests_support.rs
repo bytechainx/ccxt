@@ -53,18 +53,22 @@ fn new_cache(kind: &str) -> Value {
 }
 pub struct ArrayCache;
 impl ArrayCache {
+    #[allow(clippy::new_ret_no_self)]
     pub fn new(_max_length: impl Into<Value>) -> Value { new_cache("ArrayCache") }
 }
 pub struct ArrayCacheByTimestamp;
 impl ArrayCacheByTimestamp {
+    #[allow(clippy::new_ret_no_self)]
     pub fn new(_max_length: impl Into<Value>) -> Value { new_cache("ArrayCacheByTimestamp") }
 }
 pub struct ArrayCacheBySymbolById;
 impl ArrayCacheBySymbolById {
+    #[allow(clippy::new_ret_no_self)]
     pub fn new(_max_length: impl Into<Value>) -> Value { new_cache("ArrayCacheBySymbolById") }
 }
 pub struct ArrayCacheBySymbolBySide;
 impl ArrayCacheBySymbolBySide {
+    #[allow(clippy::new_ret_no_self)]
     pub fn new(_max_length: impl Into<Value>) -> Value { new_cache("ArrayCacheBySymbolBySide") }
 }
 

@@ -210,7 +210,7 @@ pub fn getExchangeProp(exchange: Value, prop: Value, optional_args: &[Value]) ->
     if !matches!(res, Value::Null) {
         return res;
     }
-    optional_args.get(0).cloned().unwrap_or(Value::Null)
+    optional_args.first().cloned().unwrap_or(Value::Null)
 }
 
 pub fn setExchangeProp(_exchange: Value, _prop: Value, _value: Value) {
@@ -239,7 +239,7 @@ pub fn setFetchResponseByUrl(exchange: &mut Value, responsesByUrl: Value) -> Val
 /// The static request/response path dispatches by `id` + `options`
 /// through the exchange registry.
 pub fn initExchange(exchange_id: Value, optional_args: &[Value]) -> Value {
-    let cfg = optional_args.get(0).cloned().unwrap_or(Value::Map(HashMap::new()));
+    let cfg = optional_args.first().cloned().unwrap_or(Value::Map(HashMap::new()));
     let id = match &exchange_id { Value::Str(s) => s.to_string(), _ => String::new() };
     // optional_args[1] is the wsTests flag (initExchange(id, cfg, ws)).
     let ws = matches!(optional_args.get(1), Some(Value::Bool(true)));

@@ -7,6 +7,14 @@
 #![allow(clippy::style, clippy::complexity, clippy::perf)]
 #![allow(async_fn_in_trait)]
 
+// Keep the crypto API adapters scoped to the two modules that use them.
+extern crate self as k256;
+extern crate self as rsa;
+mod crypto_compat;
+pub(crate) use crypto_compat::{ecdsa, pkcs1v15};
+pub(crate) use rand_core;
+pub(crate) use rsa_backend::{pkcs1, pkcs8, signature, Pkcs1v15Encrypt, PrivateKey as RsaPrivateKey};
+
 pub mod error;
 pub mod value;
 pub mod types;

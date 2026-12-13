@@ -25,7 +25,7 @@ const IGNORED_KEYS: &[&str] = &[
     "hashmap", "cache",
 ];
 
-fn is_ignored(k: &str) -> bool { IGNORED_KEYS.iter().any(|x| *x == k) }
+fn is_ignored(k: &str) -> bool { IGNORED_KEYS.contains(&k) }
 
 /// Deep value comparison used by every WS base test.
 ///
