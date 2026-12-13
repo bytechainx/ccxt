@@ -13,7 +13,17 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::TcpListener;
+use tokio_tungstenite::tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::Message;
+
+struct ExpectedPath(String);
+
+impl Callback for ExpectedPath {
+    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+        assert_eq!(request.uri().path(), self.0);
+        Ok(response)
+    }
+}
 
 async fn assert_watch_ticker(
     mut exchange: impl ExchangeRuntime,
@@ -45,18 +55,13 @@ async fn assert_watch_ticker(
         " \n{{\"e\":\"24hrTicker\",\"E\":1793183925372,\"s\":\"{market_id}\",\"c\":\"102.50000000\",\"n\":9007199254740993,\"v\":\"5.000\",\"q\":\"1.2500\"}} \n"
     );
     let raw_sent = raw.clone();
-    let expected_path = ws_path.to_owned();
+    let expected_path = ExpectedPath(ws_path.to_owned());
     let expected_subscription = format!("{}@ticker", market_id.to_ascii_lowercase());
     let server = tokio::spawn(async move {
-        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
-
         let (socket, _) = listener.accept().await.unwrap();
-        #[expect(clippy::result_large_err, reason = "tungstenite fixes the handshake callback error type")]
-        let check_path = |request: &Request, response: Response| {
-            assert_eq!(request.uri().path(), expected_path);
-            Ok(response)
-        };
-        let mut ws = tokio_tungstenite::accept_hdr_async(socket, check_path).await.unwrap();
+        let mut ws = tokio_tungstenite::accept_hdr_async(socket, expected_path)
+            .await
+            .unwrap();
         let subscribe = ws.next().await.unwrap().unwrap().into_text().unwrap();
         let subscribe: serde_json::Value = serde_json::from_str(&subscribe).unwrap();
         assert_eq!(subscribe["method"], "SUBSCRIBE");

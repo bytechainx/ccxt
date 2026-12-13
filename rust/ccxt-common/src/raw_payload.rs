@@ -77,11 +77,17 @@ impl<'a> RawPayload<'a> {
         Sha256::digest(self.0).into()
     }
 
-    /// 校验 RFC 8259 JSON 并借用原文切片。根值外的空白仍由 `bytes()` 保留。
+    /// 校验 RFC 8259 JSON 并借用原文切片。
+    /// 根值外的空白和可选的起始 UTF-8 BOM 仍由 `bytes()` 保留。
     pub fn json(self) -> Result<LosslessJson<'a>, RawJsonError> {
         let text = self.as_utf8().map_err(RawJsonError::InvalidUtf8)?;
         let bytes = text.as_bytes();
-        let mut pos = 0;
+        // 与 REST 投影一样接受单个起始 BOM，同时保留原始字节与错误偏移。
+        let mut pos = if bytes.starts_with(b"\xEF\xBB\xBF") {
+            3
+        } else {
+            0
+        };
         let (start, end) = parse_value(bytes, &mut pos, 0)?;
         skip_ws(bytes, &mut pos);
         if pos != bytes.len() {
@@ -666,7 +672,8 @@ mod tests {
             &b"\"\\uD800\""[..],
             &b"\"\\uDC00\""[..],
             &b"\"raw\nnewline\""[..],
-            &b"\xEF\xBB\xBF{\"bom\":1}"[..],
+            &b" \xEF\xBB\xBF{\"bom\":1}"[..],
+            &b"\xEF\xBB\xBF\xEF\xBB\xBF{\"bom\":1}"[..],
         ] {
             assert!(RawPayload::new(malformed).json().is_err(), "{malformed:?}");
         }

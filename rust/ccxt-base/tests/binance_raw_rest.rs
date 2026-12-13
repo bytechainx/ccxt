@@ -187,7 +187,7 @@ async fn binance_rest_captures_invalid_utf8_and_http_errors_with_opt_in_isolatio
     }
 
     // M1 对照：带 UTF-8 BOM 的 JSON 在关闭与开启 hook 时返回一致解析结果，hook 收到含 BOM 完整原字节。
-    const BOM_DEPTH: &[u8] = b"\xEF\xBB\xBF{\"lastUpdateId\":9007199254740993,\"bids\":[],\"asks\":[]}";
+    const BOM_DEPTH: &[u8] = b"\xEF\xBB\xBF{\"lastUpdateId\":9007199254740993,\"bids\":[[\"1.000000000000000001\",\"2\"]],\"asks\":[]}";
     let (urls, server) = serve_once("200 OK", BOM_DEPTH, false, "/api/v3/depth").await;
     let mut off_exchange = Binance::new(None);
     off_exchange.urls = urls;
@@ -211,4 +211,16 @@ async fn binance_rest_captures_invalid_utf8_and_http_errors_with_opt_in_isolatio
     assert_eq!(bom_receipts.len(), 1);
     assert_eq!(bom_receipts[0].0, RawResponseKind::Rest { status: 200 });
     assert_eq!(bom_receipts[0].1, BOM_DEPTH);
+    let raw = RawPayload::new(&bom_receipts[0].1);
+    let info = raw
+        .json()
+        .expect("the recorded REST body must be readable losslessly");
+    assert_eq!(info.lexeme().as_bytes(), &BOM_DEPTH[3..]);
+    assert_eq!(
+        info.pointer("/bids/0/0")
+            .unwrap()
+            .decimal_lexeme()
+            .as_deref(),
+        Some("1.000000000000000001")
+    );
 }
