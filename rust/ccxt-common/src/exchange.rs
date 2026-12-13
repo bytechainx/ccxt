@@ -473,10 +473,10 @@ pub struct Exchange {
     pub last_http_response:      Value,
     pub last_response_headers:   Value,
     /// Canned HTTP response for static *response* tests — when set,
-    /// `fetch_typed` returns it without hitting the network so the
-    /// exchange's parser runs against fixture data. Mirrors Go's
-    /// `MockResponse` field. Reused for all requests in a fixture; the test
-    /// dispatcher replaces or clears it before the next REST dispatch.
+    /// `fetch_typed` returns it after building and signing the request, so
+    /// the last-request fields still describe what would have been sent.
+    /// Mirrors Go's `MockResponse`. Reused for all requests in a fixture;
+    /// the test dispatcher replaces or clears it before the next REST dispatch.
     pub mock_response:           Value,
     /// Response-test mock keyed by url fragment, for methods that call several
     /// endpoints: one shared body cannot cover two endpoints of different
@@ -1373,47 +1373,14 @@ impl Exchange {
         if n < 0 {
             return Value::Null;
         }
-        chrono::DateTime::<chrono::Utc>::from_timestamp_millis(n)
-            .map(|t| Value::Str(t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true).into()))
+        crate::datetime_compat::format_rfc3339_millis(n)
+            .map(|text| Value::Str(text.into()))
             .unwrap_or(Value::Null)
     }
 
     pub fn parse8601(&self, s: Value) -> Option<i64> {
-        let str_val = match s { Value::Str(s) => s, _ => return None };
-        if str_val.is_empty() {
-            return None;
-        }
-        // rfc3339 (`T…Z` / `+00:00` offset forms).
-        if let Ok(t) = chrono::DateTime::parse_from_rfc3339(&str_val) {
-            return Some(t.timestamp_millis());
-        }
-        // Numeric timezone offset WITHOUT a colon (`+0000`) — not valid
-        // rfc3339 but common (e.g. bitso `2024-03-13T10:59:59+0000`). JS
-        // `Date.parse` accepts it; chrono needs an explicit `%z` format.
-        for fmt in [
-            "%Y-%m-%dT%H:%M:%S%.f%z", "%Y-%m-%dT%H:%M:%S%z",
-            "%Y-%m-%d %H:%M:%S%.f%z", "%Y-%m-%d %H:%M:%S%z",
-        ] {
-            if let Ok(t) = chrono::DateTime::parse_from_str(&str_val, fmt) {
-                return Some(t.timestamp_millis());
-            }
-        }
-        // Lenient fallbacks — naive forms are interpreted as UTC.
-        for fmt in [
-            "%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M:%S",
-            "%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S",
-            "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M",
-        ] {
-            if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(&str_val, fmt) {
-                return Some(ndt.and_utc().timestamp_millis());
-            }
-        }
-        if let Ok(d) = chrono::NaiveDate::parse_from_str(&str_val, "%Y-%m-%d") {
-            if let Some(ndt) = d.and_hms_opt(0, 0, 0) {
-                return Some(ndt.and_utc().timestamp_millis());
-            }
-        }
-        None
+        let Value::Str(text) = s else { return None };
+        crate::datetime_compat::parse_iso8601_millis(&text)
     }
 
     // safe_string/safe_number/safe_integer/safe_bool live on the transpiled
@@ -2931,13 +2898,6 @@ mod user_agent_tests {
         assert_eq!(ex.user_agent_str(), None);
     }
 }
-
-/// Pins the `mock_response` contract that `request_typed` implements: the canned
-/// payload is returned by `fetch_typed` only AFTER the request has been built and
-/// signed, so `last_request_url` / `_headers` / `_body` still describe the real
-/// request a static *response* fixture would have sent; and the payload stays set
-/// until the caller replaces or clears it, so one fixture can serve the several
-/// `fetch_typed` calls a single paginating `fetchX` issues.
 
 /// Pins `method_name_to_snake_case` — the transform that decides whether a
 /// paginated `this[method](...)` re-entry lands on a `call_dynamic` arm — against

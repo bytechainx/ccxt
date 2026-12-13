@@ -15,12 +15,34 @@
 
 #![allow(non_snake_case, dead_code, unused_variables)]
 
+use crate::datetime_compat;
 use crate::exchange::Exchange;
 use crate::runtime::stringify_param;
 use crate::{ExchangeError, Value};
-use chrono::{Datelike, TimeZone, Utc};
 use indexmap::IndexMap as HashMap;
 use std::sync::Arc;
+
+fn timeframe_parts(tf: &Value) -> Option<(i64, char)> {
+    let Value::Str(s) = tf else { return None };
+    let mut chars = s.chars();
+    let unit = chars.next_back()?;
+    let amount = chars.as_str().parse::<i64>().ok()?;
+    (amount > 0).then_some((amount, unit))
+}
+
+fn timeframe_seconds(amount: i64, unit: char) -> Option<i64> {
+    let seconds_per_unit = match unit {
+        's' => 1,
+        'm' => 60,
+        'h' => 3600,
+        'd' => 86_400,
+        'w' => 604_800,
+        'M' => 2_592_000,
+        'y' => 31_536_000,
+        _ => return None,
+    };
+    amount.checked_mul(seconds_per_unit)
+}
 
 /// The needle of `in_array`: a `Value` (as before), or a typed string / integer local lent as is, so the transpiled
 /// code passes it without boxing or copying it. Each answers exactly `is_equal(element, &boxed_needle)`.
@@ -2742,26 +2764,10 @@ impl Exchange {
     /// timestamp (with `T`/`Z` or a plain `YYYY-MM-DD HH:MM:SS` form,
     /// treated as UTC) into epoch milliseconds. Invalid → Null.
     pub fn parse_date(&self, s: Value, _optional_args: &[Value]) -> Value {
-        let text = match &s {
-            Value::Str(s) if !s.is_empty() => s.clone(),
-            _ => return Value::Null,
-        };
-        // rfc3339 (handles the `T...Z` and offset forms)
-        if let Ok(t) = chrono::DateTime::parse_from_rfc3339(&text) {
-            return Value::Int(t.timestamp_millis());
-        }
-        // naive `YYYY-MM-DD HH:MM:SS[.fff]` — interpreted as UTC
-        for fmt in [
-            "%Y-%m-%d %H:%M:%S%.f",
-            "%Y-%m-%d %H:%M:%S",
-            "%Y-%m-%dT%H:%M:%S%.f",
-            "%Y-%m-%dT%H:%M:%S",
-        ] {
-            if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(&text, fmt) {
-                return Value::Int(ndt.and_utc().timestamp_millis());
-            }
-        }
-        Value::Null
+        let Value::Str(text) = s else { return Value::Null };
+        datetime_compat::parse_date_millis(&text)
+            .map(Value::Int)
+            .unwrap_or(Value::Null)
     }
     pub fn is_binary_message_var(&self, v: Value, _optional_args: &[Value]) -> Value {
         Value::Bool(is_byte_array(&v))
@@ -2879,63 +2885,30 @@ impl Exchange {
     /// timestamp to the timeframe boundary (down by default, up for
     /// `ROUND_UP`).
     pub fn round_timeframe(&self, tf: Value, ts: Value, direction: Value) -> Value {
-        let timeframe = match &tf {
-            Value::Str(timeframe) => timeframe.as_ref(),
-            _ => "",
+        let Some((amount, unit)) = timeframe_parts(&tf) else {
+            return ts;
         };
-        let unit = timeframe.chars().last().unwrap_or(' ');
-        let amount = timeframe[..timeframe.len().saturating_sub(1)]
-            .parse::<i64>()
-            .unwrap_or(0);
-        let secs = self.parse_timeframe(tf);
-        let ms = secs * 1000;
         let t = match &ts {
             Value::Int(i) => *i,
             Value::Float(f) => *f as i64,
             _ => return ts,
         };
-        if ms == 0 {
-            return ts;
-        }
-        if ((unit == 'w') || (unit == 'M') || (unit == 'y')) && (amount >= 1) {
-            let date = match Utc.timestamp_millis_opt(t).single() {
-                Some(date) => date,
-                None => return ts,
-            };
-            let mut rounded = date.date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc();
-            if unit == 'w' {
-                let days_since_monday = date.weekday().num_days_from_monday() as i64;
-                let monday = rounded - chrono::Duration::days(days_since_monday);
-                let epoch_monday = Utc.with_ymd_and_hms(1970, 1, 5, 0, 0, 0).unwrap();
-                let weeks_since_epoch_monday = (monday - epoch_monday).num_days() / 7;
-                rounded = epoch_monday
-                    + chrono::Duration::days(
-                        weeks_since_epoch_monday.div_euclid(amount) * amount * 7,
-                    );
-                if matches!(&direction, Value::Int(d) if *d == crate::runtime::ROUND_UP) {
-                    rounded = rounded + chrono::Duration::days(amount * 7);
-                }
-            } else if unit == 'M' {
-                let months_since_year_zero = date.year() as i64 * 12 + date.month0() as i64;
-                let rounded_months = months_since_year_zero.div_euclid(amount) * amount;
-                let year = rounded_months.div_euclid(12) as i32;
-                let month = (rounded_months.rem_euclid(12) + 1) as u32;
-                rounded = Utc.with_ymd_and_hms(year, month, 1, 0, 0, 0).unwrap();
-                if matches!(&direction, Value::Int(d) if *d == crate::runtime::ROUND_UP) {
-                    rounded = rounded + chrono::Months::new(amount as u32);
-                }
-            } else {
-                let year = (date.year() as i64).div_euclid(amount) * amount;
-                rounded = Utc.with_ymd_and_hms(year as i32, 1, 1, 0, 0, 0).unwrap();
-                if matches!(&direction, Value::Int(d) if *d == crate::runtime::ROUND_UP) {
-                    rounded = rounded + chrono::Months::new((amount * 12) as u32);
-                }
-            }
-            return Value::Int(rounded.timestamp_millis());
-        }
-        let offset = t % ms;
         let is_up = matches!(&direction, Value::Int(d) if *d == crate::runtime::ROUND_UP);
-        Value::Int(t - offset + if is_up { ms } else { 0 })
+        if matches!(unit, 'w' | 'M' | 'y') {
+            return datetime_compat::round_calendar(t, unit, amount, is_up)
+                .map(Value::Int)
+                .unwrap_or(ts);
+        }
+        let Some(ms) = timeframe_seconds(amount, unit).and_then(|seconds| seconds.checked_mul(1000))
+        else {
+            return ts;
+        };
+        let bucket = t.div_euclid(ms);
+        bucket
+            .checked_add(i64::from(is_up))
+            .and_then(|n| n.checked_mul(ms))
+            .map(Value::Int)
+            .unwrap_or(ts)
     }
     pub async fn sleep(&self, ms: Value) -> Value {
         if let Some(n) = match ms {
@@ -3029,11 +3002,9 @@ impl Exchange {
             Value::Int(n) => n,
             _ => 0,
         };
-        let dt = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(n);
-        match dt {
-            Some(t) => Value::Str(t.format(&format!("%y{i}%m{i}%d", i = infix)).to_string().into()),
-            None => Value::Null,
-        }
+        datetime_compat::format_yymmdd(n, &infix)
+            .map(|text| Value::Str(text.into()))
+            .unwrap_or(Value::Null)
     }
     pub fn yyyymmdd(&self, ts: Value, optional_args: &[Value]) -> Value {
         // TS default infix for yyyymmdd is '-'.
@@ -3045,11 +3016,9 @@ impl Exchange {
             Value::Int(n) => n,
             _ => 0,
         };
-        let dt = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(n);
-        match dt {
-            Some(t) => Value::Str(t.format(&format!("%Y{i}%m{i}%d", i = infix)).to_string().into()),
-            None => Value::Null,
-        }
+        datetime_compat::format_yyyymmdd(n, &infix)
+            .map(|text| Value::Str(text.into()))
+            .unwrap_or(Value::Null)
     }
     /// `ymdhms(timestamp, infix=' ')` — UTC `YYYY-MM-DD<infix>HH:MM:SS`.
     pub fn ymdhms(&self, ts: Value, optional_args: &[Value]) -> Value {
@@ -3062,11 +3031,9 @@ impl Exchange {
             Value::Float(f) => f as i64,
             _ => 0,
         };
-        let dt = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(n);
-        match dt {
-            Some(t) => Value::Str(t.format(&format!("%Y-%m-%d{infix}%H:%M:%S")).to_string().into()),
-            None => Value::Null,
-        }
+        datetime_compat::format_ymdhms(n, &infix)
+            .map(|text| Value::Str(text.into()))
+            .unwrap_or(Value::Null)
     }
 
     /// `rawencode(params, [doSeq])` — URL-encode without sorting.
@@ -3245,19 +3212,9 @@ impl Exchange {
     }
 
     pub fn parse_timeframe(&self, tf: Value) -> i64 {
-        let s = stringify_param(&tf);
-        let last = s.chars().last().unwrap_or('m');
-        let num: i64 = s[..s.len().saturating_sub(1)].parse().unwrap_or(0);
-        match last {
-            's' => num,
-            'm' => num * 60,
-            'h' => num * 3600,
-            'd' => num * 86400,
-            'w' => num * 604800,
-            'M' => num * 2592000,
-            'y' => num * 31536000,
-            _ => 0,
-        }
+        timeframe_parts(&tf)
+            .and_then(|(amount, unit)| timeframe_seconds(amount, unit))
+            .unwrap_or(0)
     }
 
     /// `precisionFromString(str)` — ports `functions/number.ts`.

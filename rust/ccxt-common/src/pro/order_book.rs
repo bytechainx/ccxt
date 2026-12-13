@@ -27,9 +27,10 @@ pub const SIDE_COUNTED: &str = "CountedOrderBookSide";
 const MAX_DEPTH_SENTINEL: i64 = i64::MAX / 2;
 
 fn iso8601_millis(ts: i64) -> Option<String> {
-    if ts < 0 { return None; }
-    chrono::DateTime::<chrono::Utc>::from_timestamp_millis(ts)
-        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+    if ts < 0 {
+        return None;
+    }
+    crate::datetime_compat::format_rfc3339_millis(ts)
 }
 
 /// Build a side marker (`OrderBookSide` / `IndexedOrderBookSide` /

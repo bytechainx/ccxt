@@ -35,7 +35,6 @@ base64 = "0.22"
 url = "2.5.9"
 num-bigint = "0.4"
 num-traits = "0.2"
-chrono = "0.4"
 futures = "0.3"
 indexmap = { version = "2", features = ["serde"] }
 ed25519-dalek = "3"
