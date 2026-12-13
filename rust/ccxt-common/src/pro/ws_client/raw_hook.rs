@@ -3,6 +3,7 @@
 //! [POS]: ws_client 的 raw hook 与私有连接隔离管理子模块
 //! [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::watch;
 
@@ -15,19 +16,35 @@ use crate::{RawResponseHook, RawResponseKind, Value};
 pub(crate) struct RawWsHook {
     id: u64,
     sender: watch::Sender<Option<RawResponseHook>>,
+    pub(super) queue_limit: Option<NonZeroUsize>,
 }
 
 impl RawWsHook {
-    pub(crate) fn set(scope: &mut Option<Self>, hook: Option<RawResponseHook>) {
+    fn new() -> Self {
         static NEXT_SCOPE_ID: AtomicU64 = AtomicU64::new(1);
+        let (sender, _) = watch::channel(None);
+        Self {
+            id: NEXT_SCOPE_ID.fetch_add(1, Ordering::Relaxed),
+            sender,
+            queue_limit: None,
+        }
+    }
+
+    pub(crate) fn set(scope: &mut Option<Self>, hook: Option<RawResponseHook>) {
+        if hook.is_some() {
+            scope.get_or_insert_with(Self::new);
+        }
         if let Some(scope) = scope {
             scope.sender.send_replace(hook);
-        } else if hook.is_some() {
-            let (sender, _) = watch::channel(hook);
-            *scope = Some(Self {
-                id: NEXT_SCOPE_ID.fetch_add(1, Ordering::Relaxed),
-                sender,
-            });
+        }
+    }
+
+    pub(crate) fn set_queue_limit(scope: &mut Option<Self>, limit: Option<NonZeroUsize>) {
+        if limit.is_some() {
+            scope.get_or_insert_with(Self::new);
+        }
+        if let Some(scope) = scope {
+            scope.queue_limit = limit;
         }
     }
 

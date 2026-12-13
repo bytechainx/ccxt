@@ -12,6 +12,7 @@ mod tests;
 mod transport;
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::num::NonZeroUsize;
 use std::sync::{Arc, LazyLock};
 
 use tokio::sync::{mpsc, watch};
@@ -38,6 +39,7 @@ pub(crate) use transport::ensure_client_for_exchange;
 pub struct ClientState {
     pub url: String,
     registry_key: String,
+    epoch: i64,
     /// Bumped by the owner on every observable state change.
     gen_rx: watch::Receiver<u64>,
 }
@@ -258,11 +260,29 @@ impl ClientState {
         rx
     }
 
-    fn push_incoming(&self, v: Value) {
+    fn push_incoming(&self, value: Value, limit: Option<NonZeroUsize>) -> bool {
         self.with_current(move |c| {
-            c.incoming.push_back(v);
+            if c.closed {
+                return false;
+            }
+            if limit.is_some_and(|limit| c.incoming.len() >= limit.get()) {
+                c.incoming.clear();
+                c.resolved.clear();
+                c.connected = false;
+                c.closed = true;
+                let error = Value::from("[NetworkError] websocket incoming queue overflow");
+                for hash in std::mem::take(&mut c.futures) {
+                    core_flight_settle(c, &hash, Err(error.clone()));
+                    c.rejections.insert(hash, error.clone());
+                }
+                bump(c);
+                return false;
+            }
+            c.incoming.push_back(value);
             bump(c);
-        });
+            true
+        })
+        .unwrap_or(false)
     }
 
     /// Await the next inbound message. `None` once the socket is closed/removed
@@ -293,17 +313,19 @@ impl ClientState {
 
     pub fn resolve(&self, hash: &str, value: Value) {
         let h = hash.to_string();
-        self.with_mut(move |c| {
+        self.with_current(move |c| {
             core_flight_settle(c, &h, Ok(value.clone()));
-            c.resolved.insert(h.clone(), value);
+            c.resolved.insert(h, value);
+            bump(c);
         });
     }
 
     pub fn reject(&self, hash: &str, err: Value) {
         let h = hash.to_string();
-        self.with_mut(move |c| {
+        self.with_current(move |c| {
             core_flight_settle(c, &h, Err(err.clone()));
-            c.rejections.insert(h.clone(), err);
+            c.rejections.insert(h, err);
+            bump(c);
         });
     }
 
@@ -411,13 +433,17 @@ impl ClientState {
         if std::env::var("CCXT_WS_DEBUG").is_ok() {
             eprintln!("[wssend] {}", s.chars().take(200).collect::<String>());
         }
-        self.with(move |c| {
+        self.with_current(move |c| {
+            if c.closed {
+                return false;
+            }
             if c.mock {
                 c.mock_sent.push(parse_text(&s));
                 return true;
             }
             c.outgoing.send(Message::Text(s)).is_ok()
         })
+        .unwrap_or(false)
     }
 
     fn send_ping(&self) -> bool {
@@ -456,12 +482,13 @@ impl ClientState {
         self.with(|c| c.ws_test_completed)
     }
     pub fn reject_pending_futures(&self, err: Value) {
-        self.with_mut(move |c| {
+        self.with_current(move |c| {
             let hashes: Vec<String> = c.futures.iter().cloned().collect();
             for h in hashes {
                 core_flight_settle(c, &h, Err(err.clone()));
                 c.rejections.insert(h, err.clone());
             }
+            bump(c);
         });
     }
 
@@ -478,17 +505,18 @@ impl ClientState {
     }
 
     pub fn reset(&self) {
-        self.with_mut(|c| {
+        self.with_current(|c| {
             c.resolved.clear();
             c.rejections.clear();
             c.subscriptions.clear();
             c.futures.clear();
             c.flights.clear();
+            bump(c);
         });
     }
 
     pub fn reset_with_error(&self, error: Value) {
-        self.with_mut(move |c| {
+        self.with_current(move |c| {
             let hashes: Vec<String> = c.futures.iter().cloned().collect();
             for h in &hashes {
                 if c.resolved.contains_key(h) {
@@ -498,6 +526,7 @@ impl ClientState {
                 c.rejections.insert(h.clone(), error.clone());
             }
             c.futures.clear();
+            bump(c);
         });
     }
 
@@ -558,6 +587,7 @@ impl ClientState {
     pub(crate) fn to_client_value(&self) -> Value {
         let mut fields = indexmap::IndexMap::new();
         put_client_url(&mut fields, &self.registry_key);
+        fields.insert("__ws_client_epoch".to_string(), Value::Int(self.epoch));
         fields.insert("subscriptions".to_string(), self.subscriptions_value());
         fields.insert("futures".to_string(), self.futures_value());
         Value::Map(fields)
@@ -591,6 +621,8 @@ fn ensure_slot_for_exchange(url: &str, raw_scope: Option<&RawWsHook>) -> Arc<Cli
 }
 
 fn ensure_slot_for_key(key: String) -> Arc<ClientState> {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static NEXT_EPOCH: AtomicI64 = AtomicI64::new(1);
     client_op(move |s| {
         if let Some(c) = s.clients.get(&key) {
             if !c.closed {
@@ -602,6 +634,7 @@ fn ensure_slot_for_key(key: String) -> Arc<ClientState> {
         let handle = Arc::new(ClientState {
             url: registry_url(&key).to_owned(),
             registry_key: key.clone(),
+            epoch: NEXT_EPOCH.fetch_add(1, Ordering::Relaxed),
             gen_rx,
         });
         s.clients.insert(

@@ -84,8 +84,13 @@ pub fn take_http_timings() -> (u64, u64, u64) {
 // The leaky bucket is stateful and must serialize requests, so a single task
 // owns it and every caller hands it a request and awaits the reply. No lock is
 // held across the sleep and the bucket refill is never observed half-applied.
+/// Synchronous admission for one REST request immediately before HTTP dispatch.
+/// An error prevents dispatch. The caller owns the permit and accounting policy.
+pub type RestSendHook = Arc<dyn Fn(&reqwest::Request) -> Result<()> + Send + Sync>;
+
 pub struct ThrottleHandle {
     tx: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<ThrottleJob>>,
+    rest_send_hook: Option<RestSendHook>,
     raw_response_hook: Option<RawResponseHook>,
     raw_ws_hook: Option<crate::pro::ws_client::RawWsHook>,
 }
@@ -102,6 +107,7 @@ impl Default for ThrottleHandle {
     fn default() -> Self {
         ThrottleHandle {
             tx: std::sync::OnceLock::new(),
+            rest_send_hook: None,
             raw_response_hook: None,
             raw_ws_hook: None,
         }
@@ -1063,6 +1069,12 @@ impl Exchange {
                 // Other CCXT langs request gzip by default; without this rust
                 // downloads the full uncompressed body, dominating load time.
                 .gzip(true);
+            if self.internals.throttle.rest_send_hook.is_some() {
+                // Redirects and transport retries would bypass per-request admission.
+                b = b.redirect(reqwest::redirect::Policy::none())
+                    .retry(reqwest::retry::never())
+                    .pool_max_idle_per_host(0);
+            }
             if let Some(ua) = self.user_agent_str() { b = b.user_agent(ua); }
             // Apply scheme-specific proxies. Order matters for reqwest's
             // proxy matcher: SOCKS catches everything when set, HTTP/HTTPS
@@ -1477,6 +1489,23 @@ fn ws_string_list(v: &Value) -> Vec<String> {
 }
 
 pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
+    /// Install per-instance REST admission. Guarded dispatch returns 418 and
+    /// 429 as typed errors and disables automatic redirects and transport retries.
+    /// A retry issued by a caller must pass admission again.
+    fn set_rest_send_hook(&mut self, hook: Option<RestSendHook>) {
+        if self.internals.throttle.rest_send_hook.is_some() != hook.is_some() {
+            self.internals.http_client = None;
+        }
+        self.internals.throttle.rest_send_hook = hook;
+    }
+
+    /// Bound the unread data messages on future WebSocket connections for
+    /// this instance. Overflow closes the affected socket and discards the
+    /// incomplete backlog before the exchange can consume it.
+    fn set_ws_max_queued_messages(&mut self, limit: Option<std::num::NonZeroUsize>) {
+        crate::pro::ws_client::RawWsHook::set_queue_limit(&mut self.internals.throttle.raw_ws_hook, limit);
+    }
+
     /// 为当前实例安装或清除 REST 与 WebSocket 解码前回调。
     /// 构造时默认关闭。克隆实例需要各自安装回调。
     fn set_raw_response_hook(&mut self, hook: Option<RawResponseHook>) {
@@ -1837,7 +1866,13 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
         }
         if let Some(b) = body                 { req = req.body(b); }
         let __http_t0 = std::time::Instant::now();
-        let resp = req.send().await?;
+        let send_hook = self.internals.throttle.rest_send_hook.as_ref();
+        let guarded = send_hook.is_some();
+        let request = req.build()?;
+        if let Some(admit) = send_hook {
+            admit(&request)?;
+        }
+        let resp = client.execute(request).await?;
         let status = resp.status().as_u16();
         let reason = resp.status().canonical_reason().unwrap_or("");
         // expose the response headers the way the other ports do (last_response_headers and
@@ -1869,6 +1904,17 @@ pub trait ExchangeRuntime: crate::exchange_generated::ExchangeBase {
                     text.len());
             } else {
                 eprintln!("[ccxt]   response body: {text}");
+            }
+        }
+        if guarded {
+            let kind = match status {
+                300..=399 => Some("ExchangeError"),
+                418 => Some("DDoSProtection"),
+                429 => Some("RateLimitExceeded"),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                return Err(ExchangeError::new(kind, format!("HTTP {status}: {text}")));
             }
         }
         let __json_t0 = std::time::Instant::now();
@@ -2931,13 +2977,6 @@ mod user_agent_tests {
         assert_eq!(ex.user_agent_str(), None);
     }
 }
-
-/// Pins the `mock_response` contract that `request_typed` implements: the canned
-/// payload is returned by `fetch_typed` only AFTER the request has been built and
-/// signed, so `last_request_url` / `_headers` / `_body` still describe the real
-/// request a static *response* fixture would have sent; and the payload stays set
-/// until the caller replaces or clears it, so one fixture can serve the several
-/// `fetch_typed` calls a single paginating `fetchX` issues.
 
 /// Pins `method_name_to_snake_case` — the transform that decides whether a
 /// paginated `this[method](...)` re-entry lands on a `call_dynamic` arm — against

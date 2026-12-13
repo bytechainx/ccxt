@@ -319,20 +319,20 @@ fn handle_get(map: &Value, key: Option<&str>) -> Value {
     }
 }
 
+fn current_handle(value: &Value) -> Option<Arc<super::ClientState>> {
+    let key = client_key_of(value)?;
+    let client = get_client(&key)?;
+    match crate::get_value(value, "__ws_client_epoch") {
+        Value::Int(epoch) if epoch != client.epoch => None,
+        _ => Some(client),
+    }
+}
+
 /// `client.resolve(value, messageHash)` routed by connection key.
 pub fn value_resolve(client: &Value, value: Value, hash: Option<&str>) -> Value {
-    if let Some(hash) = future_hash_of(client) {
-        if let Some(url) = client_key_of(client) {
-            if let Some(c) = get_client(&url) {
-                c.resolve(&hash, value.clone());
-            }
-        }
-        return value;
-    }
-    if let (Some(url), Some(hash)) = (client_key_of(client), hash) {
-        if let Some(c) = get_client(&url) {
-            c.resolve(hash, value.clone());
-        }
+    let future_hash = future_hash_of(client);
+    if let (Some(current), Some(hash)) = (current_handle(client), future_hash.as_deref().or(hash)) {
+        current.resolve(hash, value.clone());
     }
     value
 }
@@ -346,20 +346,10 @@ fn future_hash_of(client: &Value) -> Option<String> {
 
 /// `client.reject(error, messageHash)` routed by connection key.
 pub fn value_reject(client: &Value, err: Value, hash: Option<&str>) -> Value {
-    if let Some(hash) = future_hash_of(client) {
-        if let Some(url) = client_key_of(client) {
-            if let Some(c) = get_client(&url) {
-                c.reject(&hash, err.clone());
-            }
-        }
-        return err;
-    }
-    if let Some(url) = client_key_of(client) {
-        if let Some(c) = get_client(&url) {
-            match hash {
-                Some(hash) => c.reject(hash, err.clone()),
-                None => c.reject_pending_futures(err.clone()),
-            }
+    if let Some(current) = current_handle(client) {
+        match future_hash_of(client).as_deref().or(hash) {
+            Some(hash) => current.reject(hash, err.clone()),
+            None => current.reject_pending_futures(err.clone()),
         }
     }
     err
@@ -367,28 +357,24 @@ pub fn value_reject(client: &Value, err: Value, hash: Option<&str>) -> Value {
 
 /// `client.send(message)` routed by connection key.
 pub fn value_send(client: &Value, args: &[Value]) -> Value {
-    if let Some(url) = client_key_of(client) {
-        if let Some(c) = get_client(&url) {
-            let payload = match args.first() {
-                Some(Value::Str(s)) => s.to_string(),
-                Some(v) => v.to_json().to_string(),
-                None => String::new(),
-            };
-            c.send_text(payload);
-        }
+    if let Some(current) = current_handle(client) {
+        let payload = match args.first() {
+            Some(Value::Str(s)) => s.to_string(),
+            Some(v) => v.to_json().to_string(),
+            None => String::new(),
+        };
+        current.send_text(payload);
     }
     Value::Null
 }
 
 /// `client.reset(...)` routed by connection key.
 pub fn value_reset(client: &Value, error: Value) -> Value {
-    if let Some(url) = client_key_of(client) {
-        if let Some(c) = get_client(&url) {
-            if matches!(error, Value::Null) {
-                c.reset();
-            } else {
-                c.reset_with_error(error);
-            }
+    if let Some(current) = current_handle(client) {
+        if matches!(error, Value::Null) {
+            current.reset();
+        } else {
+            current.reset_with_error(error);
         }
     }
     Value::Null
@@ -396,10 +382,8 @@ pub fn value_reset(client: &Value, error: Value) -> Value {
 
 /// `client.on_pong(...)` routed by connection key.
 pub fn value_on_pong(client: &Value) -> Value {
-    if let Some(url) = client_key_of(client) {
-        if let Some(c) = get_client(&url) {
-            c.on_pong();
-        }
+    if let Some(current) = current_handle(client) {
+        current.on_pong();
     }
     Value::Null
 }

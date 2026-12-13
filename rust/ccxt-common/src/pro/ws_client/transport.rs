@@ -307,6 +307,7 @@ pub(crate) async fn ensure_client_for_exchange(
 
     // 接收任务在 JSON 解码或 binary 解压之前交付重组后的消息体。
     let st = state.clone();
+    let queue_limit = raw_scope.and_then(|scope| scope.queue_limit);
     let mut raw_hook = raw_scope.map(RawWsHook::subscribe);
     tokio::spawn(async move {
         loop {
@@ -329,7 +330,9 @@ pub(crate) async fn ensure_client_for_exchange(
                         RawResponseKind::WebSocketText,
                         text.as_bytes(),
                     );
-                    st.push_incoming(parse_text(&text));
+                    if !st.push_incoming(parse_text(&text), queue_limit) {
+                        break;
+                    }
                 }
                 Ok(Message::Binary(bytes)) => {
                     observe_raw(raw_hook.as_ref(), RawResponseKind::WebSocketBinary, &bytes);
@@ -338,7 +341,9 @@ pub(crate) async fn ensure_client_for_exchange(
                     } else {
                         parse_raw_binary(&bytes)
                     };
-                    st.push_incoming(parsed);
+                    if !st.push_incoming(parsed, queue_limit) {
+                        break;
+                    }
                 }
                 Ok(Message::Pong(_)) => {
                     st.with_current(|core| core.last_pong_ms = now_ms());

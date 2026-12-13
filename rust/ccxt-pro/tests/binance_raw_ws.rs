@@ -51,10 +51,12 @@ async fn assert_watch_ticker(
         use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 
         let (socket, _) = listener.accept().await.unwrap();
-        let mut ws = tokio_tungstenite::accept_hdr_async(socket, |request: &Request, response: Response| {
+        #[expect(clippy::result_large_err, reason = "tungstenite fixes the handshake callback error type")]
+        let check_path = |request: &Request, response: Response| {
             assert_eq!(request.uri().path(), expected_path);
             Ok(response)
-        }).await.unwrap();
+        };
+        let mut ws = tokio_tungstenite::accept_hdr_async(socket, check_path).await.unwrap();
         let subscribe = ws.next().await.unwrap().unwrap().into_text().unwrap();
         let subscribe: serde_json::Value = serde_json::from_str(&subscribe).unwrap();
         assert_eq!(subscribe["method"], "SUBSCRIBE");
