@@ -22,6 +22,11 @@ test('runtime, generator, shared base and dependency changes select native tests
     ]) assert.equal(needsRustNativeTests([file]), true, file);
 });
 
+test('Pro tests and the Pro manifest select native tests', () => {
+    assert.equal(needsRustNativeTests(['rust/ccxt-pro/tests/binance_d7_negatives_ws.rs']), true, 'Pro test');
+    assert.equal(needsRustNativeTests(['rust/ccxt-pro/Cargo.toml']), true, 'Pro manifest');
+});
+
 test('workflow keeps native selection independent of transpile scope and includes master', () => {
     const workflow = fs.readFileSync(new URL('../../.github/workflows/rust.yml', import.meta.url), 'utf8');
     assert.match(workflow, /- name: Transpile To Rust\n\s+if: env\.important_modified == 'true'\n/);
