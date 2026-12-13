@@ -676,8 +676,9 @@ fn camel_to_snake(s: &str) -> String {
             let prev_lower_or_digit = prev.map(|p| p.is_ascii_lowercase() || p.is_ascii_digit()).unwrap_or(false);
             let prev_upper = prev.map(|p| p.is_ascii_uppercase()).unwrap_or(false);
             let next_lower = next.map(|n| n.is_ascii_lowercase()).unwrap_or(false);
-            if prev_lower_or_digit { out.push('_'); }
-            else if prev_upper && next_lower { out.push('_'); }
+            if prev_lower_or_digit || (prev_upper && next_lower) {
+                out.push('_');
+            }
         }
         out.push(c.to_ascii_lowercase());
     }

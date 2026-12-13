@@ -9,6 +9,8 @@
 use std::process::ExitCode;
 use ccxt::Value;
 use ccxt::runtime::is_true;
+// The standalone test runner needs the prediction Core features for dispatch.
+use ccxt_prediction as _;
 use futures::FutureExt;
 
 mod generated_cores;      // GENERATED: every dispatchable Core + the for_each_* macros
@@ -134,7 +136,7 @@ async fn main() -> ExitCode {
                 std::panic::set_hook(Box::new(|_| {}));
             }
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                || base_ws_transpiled::run_all()
+                base_ws_transpiled::run_all
             ));
             let _ = std::panic::take_hook();
             if let Err(e) = outcome {
