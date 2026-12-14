@@ -85,6 +85,8 @@ rust-verify:
   rules:
     - if: '$GIT_GOV_MIRROR_SYNC == "true"'
       when: never
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_TRUST_LEVEL == "trusted" && $CI_COMMIT_REF_PROTECTED == "true"'
+      when: never
     - when: on_success
   script:
     - !reference [.credential-isolation-guard, script]
