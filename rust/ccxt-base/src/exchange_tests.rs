@@ -229,12 +229,14 @@ mod dynamic_dispatch_tests {
                     .build()
                     .expect("build the stack budget probe runtime");
                 runtime.block_on(async {
-                    let mut binance = crate::exchanges::binance::Binance::new(None);
-                    // Empty arguments can panic after the dispatch arm has been reached.
-                    let _ = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(
+                    let mut binance =
+                        crate::exchanges::binance::Binance::new(Some(offline_proxy_config()));
+                    let payload = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(
                         binance.call_dynamic("fetch_ohlcv", vec![]),
                     ))
-                    .await;
+                    .await
+                    .expect_err("fetch_ohlcv must reach the offline proxy check");
+                    assert_offline_proxy_error(&*payload);
                     assert_eq!(
                         binance.exchange.internals.dynamic_dispatch_miss, None,
                         "fetch_ohlcv must reach its dispatch arm",
@@ -257,16 +259,7 @@ mod dynamic_dispatch_tests {
         ))
         .await
         .expect_err("fetchOHLCV must reach the offline proxy check");
-        let message = payload
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| payload.downcast_ref::<&str>().copied())
-            .expect("the dispatch panic must carry a CCXT error message");
-        assert!(
-            message.starts_with("[InvalidProxySettings] ")
-                && message.contains("you have multiple conflicting proxy settings"),
-            "unexpected dispatch error: {message}",
-        );
+        assert_offline_proxy_error(&*payload);
         assert_eq!(
             b.exchange.internals.dynamic_dispatch_miss, None,
             "`{snake}` fell through to the `_ => Null` arm — a paginated \
@@ -281,6 +274,19 @@ mod dynamic_dispatch_tests {
             b.exchange.internals.dynamic_dispatch_miss.as_deref(),
             Some("fetch_definitely_not_an_arm"),
             "the miss probe is inert — the assertion above proves nothing",
+        );
+    }
+
+    fn assert_offline_proxy_error(payload: &(dyn std::any::Any + Send)) {
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .expect("the dispatch panic must carry a CCXT error message");
+        assert!(
+            message.starts_with("[InvalidProxySettings] ")
+                && message.contains("you have multiple conflicting proxy settings"),
+            "unexpected dispatch error: {message}",
         );
     }
 

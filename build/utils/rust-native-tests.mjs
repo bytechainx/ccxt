@@ -6,22 +6,16 @@ export function needsRustNativeTests(paths) {
         (path.startsWith('rust/') && !path.endsWith('.md')) ||
         path.startsWith('ts/src/base/') ||
         path.startsWith('build/rust') ||
-        // Rust helpers outside the build/rust* family must be listed here.
+        (path.startsWith('build/utils/') && /rust|(?:^|[/._-])ci(?:[/._-]|$)/i.test(path)) ||
         [
             'ts/src/test/base/fixtures/orderRouter.json',
             'build/granular-rust-build.ts', 'build/cache-remove-call.js',
             'package.json', 'package-lock.json',
             '.gitlab-ci.yml',
-            'build/utils/rust-native-tests.mjs',
             'build/tests/test.rust-native-tests.mjs',
-            'build/utils/rust-feature-guard.mjs',
             'build/tests/test.rust-feature-guard.mjs',
-            'build/utils/rust-registries.mjs',
-            'build/utils/rust-ci-scope.mjs',
             'build/tests/test.rust-ci-scope.mjs',
-            'build/utils/ccxt-ci-coverage-report.mjs',
             'build/tests/test.ccxt-ci-coverage-report.mjs',
-            'build/utils/ti-rust.sh',
         ].includes(path)
     );
 }

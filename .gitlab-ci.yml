@@ -92,7 +92,7 @@ rust-verify:
     - &ccxt-rust-prepare |
       umask 022
       set -o pipefail
-      rm -f ccxt-ci-evidence.json ccxt-ci-evidence.json.tmp ccxt-nightly-coverage.json
+      rm -f ccxt-ci-evidence.json ccxt-ci-evidence.json.tmp ccxt-nightly-coverage.json ccxt-nightly-coverage.json.tmp
       export GIT_NO_REPLACE_OBJECTS=1
       check_cargo_ancestors() {
         local dir="$1"
@@ -112,7 +112,34 @@ rust-verify:
       BRIDGE_PID=""
       SCCACHE_ENV=()
       FETCH_CA_ENV=()
+      CURRENT_STAGE=prepare
+      report_enabled=false
+      report_name=ccxt-ci-evidence.json
+      if [ "$CI_JOB_NAME" = nightly-all-venues-and-transpiler ]; then
+        cargo_format_mode=nightly
+        report_name=ccxt-nightly-coverage.json
+      elif [ "${CCXT_RUSTFMT_ALL_ENFORCED:-false}" = true ]; then
+        cargo_format_mode=workspace_all
+      else
+        cargo_format_mode=changed_handwritten_ratchet
+      fi
+      report_file="$WORK_TMP/report/$report_name"
+      report_artifact="$CI_PROJECT_DIR/$report_name"
+      publish_coverage_report() {
+        if [ -f "$report_file" ]; then
+          install -m 0644 "$report_file" "$report_artifact"
+        fi
+      }
       cleanup_rust_verify() {
+        local rc=$?
+        if [ "$rc" -ne 0 ] && [ "$report_enabled" = true ] && [ ! -f "$report_artifact" ]; then
+          if [ ! -f "$report_file" ]; then
+            rm -f -- "$report_file.tmp" || true
+            as_rust daemon daemon true node "$report_script" "$WORK_TMP/evidence" "$report_file" \
+              "$cargo_format_mode" "$baseline" --emit-stage-failure "$CURRENT_STAGE" --exit-code "$rc" || true
+          fi
+          publish_coverage_report || true
+        fi
         if [ "${#SCCACHE_ENV[@]}" -gt 0 ]; then
           as_rust nobody nogroup true sccache --stop-server 2>/dev/null || true
         fi
@@ -120,7 +147,8 @@ rust-verify:
           kill "$BRIDGE_PID" 2>/dev/null || true
           wait "$BRIDGE_PID" 2>/dev/null || true
         fi
-        rm -rf -- "$WORK_TMP"
+        rm -rf -- "$WORK_TMP" || true
+        exit "$rc"
       }
       trap cleanup_rust_verify EXIT
       chmod 0755 "$WORK_TMP"
@@ -137,7 +165,13 @@ rust-verify:
       fixture=ts/src/test/base/fixtures/orderRouter.json
       coverage_script=build/utils/ccxt-ci-coverage-report.mjs
       coverage_baseline=build/utils/ccxt-ci-expected-coverage.json
-      git archive "$CI_COMMIT_SHA" rust "$fixture" "$coverage_script" "$coverage_baseline" | tar -x -C "$WORK_TMP/repo"
+      archive_paths=(rust "$fixture" "$coverage_script" "$coverage_baseline")
+      if [ "$CI_JOB_NAME" = nightly-all-venues-and-transpiler ]; then
+        for dir in request response markets currencies events; do
+          archive_paths+=("ts/src/test/static/$dir")
+        done
+      fi
+      git archive "$CI_COMMIT_SHA" "${archive_paths[@]}" | tar -x -C "$WORK_TMP/repo"
       cargo_path="$(find "$WORK_TMP/repo" -name .cargo -print -quit)"
       test -z "$cargo_path"
       cp -R "$WORK_TMP/repo/rust" "$WORK_TMP/resolve/"
@@ -180,6 +214,16 @@ rust-verify:
           CI_COMMIT_SHA="$CI_COMMIT_SHA" CI_PIPELINE_ID="$CI_PIPELINE_ID" CI_JOB_ID="$CI_JOB_ID" \
           ${SCCACHE_ENV[@]+"${SCCACHE_ENV[@]}"} "$@"
       }
+      # The signer pins the effective rust-verify definition, including both hashes below.
+      report_script="$WORK_TMP/repo/$coverage_script"
+      baseline="$WORK_TMP/repo/$coverage_baseline"
+      test -f "$report_script" && test ! -L "$report_script" || exit 1
+      test -f "$baseline" && test ! -L "$baseline" || exit 1
+      sha256sum -c <<EOF || exit 1
+      9f011dc984ad164d821db7d2f306a9e70561217a55775be1aa66161222857a91  $report_script
+      85f9b70a08c64f6c1fb80a5b5e1c2895f42e4a090bb9e38a9ceec3ded097a7e5  $baseline
+      EOF
+      report_enabled=true
       (
         cd "$WORK_TMP/resolve"
         as_rust daemon daemon true env ${FETCH_CA_ENV[@]+"${FETCH_CA_ENV[@]}"} cargo fetch --locked --manifest-path rust/Cargo.toml ||
@@ -244,15 +288,6 @@ rust-verify:
         echo "Rust checkout is writable at $writable" >&2
         exit 1
       fi
-      # The signer pins the effective rust-verify definition, including both hashes below.
-      report_script="$WORK_TMP/repo/$coverage_script"
-      baseline="$WORK_TMP/repo/$coverage_baseline"
-      test -f "$report_script" && test ! -L "$report_script" || exit 1
-      test -f "$baseline" && test ! -L "$baseline" || exit 1
-      sha256sum -c <<EOF
-      35ec481390f4df46c78d081968942a4344462cfe1753057db725d1d0d435b0d5  $report_script
-      b9a08f3176a85ba31a6d053eb6f268feab96b8cc50677b199ddb53d3d3a88993  $baseline
-      EOF
     - |
       changed_handwritten_format() {
         local base="${GIT_GOV_BASE_SHA:-${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}}" file default_ref tracking_ref
@@ -316,20 +351,20 @@ rust-verify:
             --config skip_children=true --check "${files[@]/#/./}"
         )
       }
-      if [ "${CCXT_RUSTFMT_ALL_ENFORCED:-false}" = true ]; then
-        cargo_format_mode=workspace_all
-        if ! (cd "$WORK_TMP/repo"; cargo_offline fmt --manifest-path rust/Cargo.toml --all -- --check) > "$WORK_TMP/fmt.log" 2>&1; then
-          head -n 80 "$WORK_TMP/fmt.log"
-          exit 1
-        fi
+      CURRENT_STAGE=fmt
+      fmt_status=0
+      if [ "$cargo_format_mode" = workspace_all ]; then
+        (cd "$WORK_TMP/repo" && cargo_offline fmt --manifest-path rust/Cargo.toml --all -- --check) \
+          > "$WORK_TMP/fmt.log" 2>&1 || fmt_status=$?
       else
-        cargo_format_mode=changed_handwritten_ratchet
-        if ! changed_handwritten_format > "$WORK_TMP/fmt.log" 2>&1; then
-          head -n 80 "$WORK_TMP/fmt.log"
-          echo 'Changed handwritten Rust format check failed' >&2
-          exit 1
-        fi
+        changed_handwritten_format > "$WORK_TMP/fmt.log" 2>&1 || fmt_status=$?
       fi
+      if [ "$fmt_status" -ne 0 ]; then
+        head -n 80 "$WORK_TMP/fmt.log" || true
+        echo "Rust format check failed ($cargo_format_mode)" >&2
+        exit "$fmt_status"
+      fi
+      CURRENT_STAGE=check
       cd "$WORK_TMP/repo"
       cargo_offline check --locked --manifest-path rust/ccxt-common/Cargo.toml
       for pkg in ccxt-base ccxt ccxt-pro ccxt-prediction; do
@@ -339,47 +374,60 @@ rust-verify:
       common=(--locked --manifest-path rust/ccxt-common/Cargo.toml)
       base=(--locked --manifest-path rust/ccxt-base/Cargo.toml --no-default-features --features "engine,$binance_features")
       pro=(--locked --manifest-path rust/ccxt-pro/Cargo.toml --no-default-features --features "$binance_features")
+      CURRENT_STAGE=clippy
       cargo_offline clippy "${common[@]}" -- -D warnings
       cargo_offline clippy "${base[@]}" -- -D warnings
       cargo_offline clippy "${pro[@]}" -- -D warnings
+      CURRENT_STAGE=check
+      for pkg in ccxt ccxt-pro; do
+        cargo_offline check --locked --manifest-path "rust/$pkg/Cargo.toml" --no-default-features --features core-venues
+      done
+      CURRENT_STAGE=doc
+      cargo_offline doc "${common[@]}" --no-deps
+      cargo_offline doc "${base[@]}" --no-deps
+      cargo_offline doc "${pro[@]}" --no-deps
+      CURRENT_STAGE=test
       # Use a runner-generated config so a candidate's nextest defaults cannot narrow these suites.
       install -m 0644 /dev/null "$WORK_TMP/nextest.toml"
       nextest_config=(--config-file "$WORK_TMP/nextest.toml" --user-config-file "$WORK_TMP/nextest.toml")
       nextest_suite() {
         local pkg="$1"
         shift
-        cargo_offline nextest list "${nextest_config[@]}" "$@" --message-format json > "$WORK_TMP/evidence/$pkg.list.json"
-        cargo_offline nextest run "${nextest_config[@]}" "$@" --test-threads "$CARGO_TEST_THREADS" --no-tests=fail \
+        cargo_offline nextest list "${nextest_config[@]}" "$@" --message-format json > "$WORK_TMP/evidence/$pkg.list.json" || return "$?"
+        cargo_offline nextest run "${nextest_config[@]}" "$@" --test-threads "$CARGO_TEST_THREADS" --no-tests=fail --no-fail-fast \
           --message-format libtest-json-plus > "$WORK_TMP/evidence/$pkg.run.jsonl"
       }
       doctests() {
         local pkg="$1"
         shift
-        cargo_offline test "$@" --doc -- --list > "$WORK_TMP/evidence/$pkg.doc.list"
-        cargo_offline test "$@" --doc -- --ignored --list > "$WORK_TMP/evidence/$pkg.doc.ignored"
+        cargo_offline test "$@" --doc -- --list > "$WORK_TMP/evidence/$pkg.doc.list" || return "$?"
+        cargo_offline test "$@" --doc -- --ignored --list > "$WORK_TMP/evidence/$pkg.doc.ignored" || return "$?"
         cargo_offline test "$@" --doc | tee "$WORK_TMP/evidence/$pkg.doc.run"
       }
-      nextest_suite ccxt-common "${common[@]}"
-      nextest_suite ccxt-base "${base[@]}"
-      nextest_suite ccxt-pro "${pro[@]}" --test binance_raw_ws --test binance_d7_negatives_ws
-      doctests ccxt-common "${common[@]}"
-      doctests ccxt-base "${base[@]}"
-      for pkg in ccxt ccxt-pro; do
-        cargo_offline check --locked --manifest-path "rust/$pkg/Cargo.toml" --no-default-features --features core-venues
-      done
-      cargo_offline doc "${common[@]}" --no-deps
-      cargo_offline doc "${base[@]}" --no-deps
-      cargo_offline doc "${pro[@]}" --no-deps
+      rust_status=0
+      record_rust_status() {
+        local status
+        "$@" || { status=$?; if [ "$rust_status" -eq 0 ]; then rust_status=$status; fi; }
+      }
+      record_rust_status nextest_suite ccxt-common "${common[@]}"
+      record_rust_status nextest_suite ccxt-base "${base[@]}"
+      record_rust_status nextest_suite ccxt-pro "${pro[@]}" --test binance_raw_ws --test binance_d7_negatives_ws
+      record_rust_status doctests ccxt-common "${common[@]}"
+      record_rust_status doctests ccxt-base "${base[@]}"
       if [ "${#SCCACHE_ENV[@]}" -gt 0 ]; then
         as_rust nobody nogroup true sccache --show-stats 2>/dev/null || true
       fi
+      CURRENT_STAGE=coverage
       chgrp daemon "$WORK_TMP/evidence/"*
       chmod 0640 "$WORK_TMP/evidence/"*
+      report_status=0
       as_rust daemon daemon true node "$report_script" \
-        "$WORK_TMP/evidence" "$WORK_TMP/report/ccxt-ci-evidence.json" "$cargo_format_mode" "$baseline"
-      install -m 0644 "$WORK_TMP/report/ccxt-ci-evidence.json" "$CI_PROJECT_DIR/ccxt-ci-evidence.json"
+        "$WORK_TMP/evidence" "$report_file" "$cargo_format_mode" "$baseline" "$rust_status" || report_status=$?
+      publish_coverage_report
+      if [ "$rust_status" -ne 0 ]; then exit "$rust_status"; fi
+      exit "$report_status"
   artifacts:
-    when: on_success
+    when: always
     expire_in: 7 days
     paths:
       - ccxt-ci-evidence.json
@@ -404,11 +452,12 @@ nightly-all-venues-and-transpiler:
     - !reference [.ccxt-cache-credential-guard, script]
     - *ccxt-rust-prepare
     - |
+      CURRENT_STAGE=nextest
       cd "$WORK_TMP/repo"
       install -m 0644 /dev/null "$WORK_TMP/nextest.toml"
-      nextest=(--config-file "$WORK_TMP/nextest.toml" --user-config-file "$WORK_TMP/nextest.toml"
-        --locked --manifest-path rust/Cargo.toml -p ccxt_tests -p ccxt-common -p ccxt-base -p ccxt-pro
+      all_venues=(--locked --manifest-path rust/Cargo.toml -p ccxt_tests -p ccxt-common -p ccxt-base -p ccxt-pro
         --features ccxt_tests/all-venues,ccxt-base/engine)
+      nextest=(--config-file "$WORK_TMP/nextest.toml" --user-config-file "$WORK_TMP/nextest.toml" "${all_venues[@]}")
       rust_status=0
       if cargo_offline nextest list "${nextest[@]}" --message-format json > "$WORK_TMP/evidence/all-venues.list.json"; then
         cargo_offline nextest run "${nextest[@]}" --test-threads "$CARGO_TEST_THREADS" --no-tests=fail --no-fail-fast \
@@ -416,7 +465,17 @@ nightly-all-venues-and-transpiler:
       else
         rust_status=$?
       fi
+      CURRENT_STAGE=fixtures
+      fixture_status=0
+      if cargo_offline build "${all_venues[@]}" --bin ti-rust; then
+        run_as_rust env TOKIO_WORKER_THREADS="$CARGO_TEST_THREADS" \
+          node "$report_script" --offline-fixtures "$WORK_TMP/target/debug/ti-rust" ts/src/test/static \
+          > "$WORK_TMP/evidence/fixtures.run.jsonl" || fixture_status=$?
+      else
+        fixture_status=$?
+      fi
 
+      CURRENT_STAGE=transpiler
       cd "$CI_PROJECT_DIR"
       mkdir "$WORK_TMP/transpiler"
       # The C# printer reads checked-in API return types and helper signatures.
@@ -451,14 +510,17 @@ nightly-all-venues-and-transpiler:
         ts_status=$?
       fi
 
+      CURRENT_STAGE=coverage
       cd "$WORK_TMP/repo"
       chgrp daemon "$WORK_TMP/evidence/"*
       chmod 0640 "$WORK_TMP/evidence/"*
       report_status=0
       as_rust daemon daemon true node "$report_script" "$WORK_TMP/evidence" \
-        "$WORK_TMP/report/ccxt-nightly-coverage.json" nightly "$baseline" "$rust_status" "$ts_status" || report_status=$?
-      install -m 0644 "$WORK_TMP/report/ccxt-nightly-coverage.json" "$CI_PROJECT_DIR/ccxt-nightly-coverage.json"
-      test "$report_status" -eq 0
+        "$report_file" "$cargo_format_mode" "$baseline" "$rust_status" "$ts_status" "$fixture_status" || report_status=$?
+      publish_coverage_report
+      for status in "$rust_status" "$fixture_status" "$ts_status" "$report_status"; do
+        if [ "$status" -ne 0 ]; then exit "$status"; fi
+      done
   artifacts:
     when: always
     expire_in: 7 days
@@ -540,9 +602,15 @@ mcp-test:
         import assert from "node:assert/strict";
         import fs from "node:fs";
         const [pack] = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-        for (const name of ["package.json", "js/server.js", "js/data/method-docs.json"]) {
-          assert.ok(pack.files.some(file => file.path === name && file.size > 0), `Missing npm pack entry ${name}`);
+        const entries = new Map(pack.files.map(file => [file.path, file.size]));
+        const compiled = fs.readdirSync("js", { recursive: true, withFileTypes: true })
+          .filter(file => file.isFile() && file.name.endsWith(".js"))
+          .map(file => `${file.parentPath}/${file.name}`);
+        assert.ok(compiled.includes("js/server.js"), "Missing compiled MCP entry point");
+        for (const name of ["package.json", "js/data/method-docs.json", ...compiled]) {
+          assert.ok(entries.get(name) > 0, `Missing npm pack entry ${name}`);
         }
+        console.log(`Verified ${compiled.length} compiled JavaScript files in npm pack`);
       ' "$WORK_TMP/tmp/pack.json"
 
 rust-audit:

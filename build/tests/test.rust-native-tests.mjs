@@ -31,6 +31,13 @@ test('runtime, generator, shared base and dependency changes select native tests
     ]) assert.equal(needsRustNativeTests([file]), true, file);
 });
 
+test('new Rust and CI helpers in build/utils select native tests', () => {
+    for (const file of [
+        'build/utils/ccxt-ci-expected-coverage.json', 'build/utils/new-rust-tool.mjs',
+        'build/utils/ci/helpers/prepare.mjs', 'build/utils/validate-ci.sh',
+    ]) assert.equal(needsRustNativeTests([file]), true, file);
+});
+
 const pipeline = fs.readFileSync(new URL('../../.gitlab-ci.yml', import.meta.url), 'utf8');
 const job = name => pipeline.match(new RegExp(`^${name}:\\s*\\n((?:[ \\t].*\\n|\\n)*)`, 'm'))?.[1];
 
@@ -85,6 +92,7 @@ test('gitlab pipeline runs native rust checks, clippy and regression tests', () 
         assert.equal(pinnedHash, createHash('sha256').update(contents).digest('hex'));
     }
     assert.match(rustVerifyJob, /WORK_TMP=\/tmp\/ccxt-rust-verify\n\s*mkdir -m 0755 -- "\$WORK_TMP" \|\| exit 1/);
+    assert.match(rustVerifyJob, /artifacts:\n\s+when: always[\s\S]*- ccxt-ci-evidence\.json/);
 });
 
 test('Nightly only runs on trusted protected schedules and reuses Rust isolation', () => {
@@ -94,6 +102,7 @@ test('Nightly only runs on trusted protected schedules and reuses Rust isolation
     assert.match(nightly, /rules:\n\s+- if: '\$GIT_GOV_MIRROR_SYNC == "true"'\n\s+when: never\n\s+- if: '\$CI_PIPELINE_SOURCE == "schedule" && \$CI_TRUST_LEVEL == "trusted" && \$CI_COMMIT_REF_PROTECTED == "true"'\n\s+when: on_success\n\s+- when: never\n\s+cache:/);
     assert.match(nightly, /^\s+- \*ccxt-rust-prepare$/m);
     assert.match(nightly, /ccxt_tests\/all-venues,ccxt-base\/engine/);
+    assert.match(nightly, /cargo_offline build "\$\{all_venues\[@\]\}" --bin ti-rust[\s\S]*--offline-fixtures/);
     assert.match(nightly, /build\/tests\/transpiler\.test\.ts/);
     assert.match(nightly, /artifacts:\n\s+when: always[\s\S]*- ccxt-nightly-coverage\.json/);
 });
