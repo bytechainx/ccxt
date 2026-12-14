@@ -5,6 +5,10 @@ include:
     file:
       - "/.gitlab/ci/templates/governance.yml"
 
+workflow:
+  auto_cancel:
+    on_job_failure: all
+
 variables:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_DEV_DEBUG: "0"
@@ -42,6 +46,9 @@ ci-selectors-and-guards:
   script:
     - !reference [.credential-isolation-guard, script]
     - !reference [.ccxt-cache-credential-guard, script]
+    - |
+      echo 'W1 failure diagnostic probe: intentional selector failure' >&2
+      exit 1
     - |
       umask 022
       set -o pipefail
