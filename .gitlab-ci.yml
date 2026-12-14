@@ -223,7 +223,7 @@ rust-verify:
       test -f "$baseline" && test ! -L "$baseline" || exit 1
       sha256sum -c <<EOF || exit 1
       9f011dc984ad164d821db7d2f306a9e70561217a55775be1aa66161222857a91  $report_script
-      85f9b70a08c64f6c1fb80a5b5e1c2895f42e4a090bb9e38a9ceec3ded097a7e5  $baseline
+      89e173dbe5ed2ac7d53b664928ad718a7626acfc04d96604c64b757777c704d5  $baseline
       EOF
       report_enabled=true
       (
@@ -413,7 +413,7 @@ rust-verify:
       }
       record_rust_status nextest_suite ccxt-common "${common[@]}"
       record_rust_status nextest_suite ccxt-base "${base[@]}"
-      record_rust_status nextest_suite ccxt-pro "${pro[@]}" --test binance_raw_ws --test binance_d7_negatives_ws
+      record_rust_status nextest_suite ccxt-pro "${pro[@]}" --test binance_raw_ws --test binance_d7_negatives_ws --test binance_d7_ws_extended
       record_rust_status doctests ccxt-common "${common[@]}"
       record_rust_status doctests ccxt-base "${base[@]}"
       if [ "${#SCCACHE_ENV[@]}" -gt 0 ]; then

@@ -1,8 +1,9 @@
-//! [INPUT]: 依赖 tokio-tungstenite、rustls 与 ws_client 连接状态注册表
-//! [OUTPUT]: 提供 WebSocket 拨号、有界读写、保活与代次级失败传播
-//! [POS]: ws_client 的网络传输子模块，在解码/解压前派发原始帧
+//! [INPUT]: 依赖 tokio-tungstenite、rustls、flate2、连接状态注册表与实例发送准入 Hook
+//! [OUTPUT]: 提供 WebSocket 拨号、帧解码、发送错误分类、有界读写与代次级失败传播
+//! [POS]: ws_client 的传输子模块，在解码前派发原始帧，在入队前校验文本帧
 //! [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
+use std::fmt;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -10,14 +11,33 @@ use futures::{SinkExt, StreamExt};
 use tokio::sync::mpsc::error::TrySendError;
 use tokio_tungstenite::tungstenite::{error::ProtocolError, Error as WsError, Message};
 
-use super::{
-    bump, ensure_slot_for_exchange, now_ms, parse_binary, parse_raw_binary, parse_text, ClientCore,
-    ClientState, RawWsHook,
-};
-use crate::Value;
+use super::{bump, ensure_slot_for_exchange, now_ms, ClientCore, ClientState, RawWsHook};
+use crate::{ExchangeError, Value};
 
 const CLOSED: &str = "[NetworkError] websocket connection closed";
 const SEND_FAILED: &str = "[NetworkError] websocket send failed";
+const SEND_REJECTED: &str = "[PermissionDenied] websocket send rejected by hook";
+
+#[derive(Debug)]
+pub(crate) enum SendTextError {
+    Transport(&'static str),
+    Rejected(ExchangeError),
+}
+
+impl SendTextError {
+    pub(crate) fn is_transport(&self) -> bool {
+        matches!(self, Self::Transport(_))
+    }
+}
+
+impl fmt::Display for SendTextError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Transport(reason) => f.write_str(reason),
+            Self::Rejected(error) => fmt::Display::fmt(error, f),
+        }
+    }
+}
 
 impl ClientCore {
     fn try_send(&mut self, message: Message) -> Result<(), &'static str> {
@@ -40,6 +60,32 @@ impl ClientState {
     /// Queues default to 1024 messages per connection. Exchanges can configure
     /// the limit for new connections with `set_ws_max_queued_messages`.
     pub fn try_send_text(&self, text: String) -> Result<(), &'static str> {
+        self.try_send_text_checked(text)
+            .map_err(|error| match error {
+                SendTextError::Transport(reason) => reason,
+                SendTextError::Rejected(_) => SEND_REJECTED,
+            })
+    }
+
+    /// Enqueue text and distinguish transport failures from send hook rejections.
+    pub(crate) fn try_send_text_checked(&self, text: String) -> Result<(), SendTextError> {
+        if *self.shutdown.borrow() {
+            return Err(SendTextError::Transport(
+                self.connection_failure().unwrap_or(CLOSED),
+            ));
+        }
+        // Run user code outside the owner thread and without holding a watch borrow.
+        let hook = self.send_hook.as_ref().and_then(|rx| rx.borrow().clone());
+        if let Some(hook) = hook {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook(&self.url, &text)))
+                .map_err(|_| {
+                    SendTextError::Rejected(ExchangeError::new(
+                        "PermissionDenied",
+                        "websocket send hook panicked",
+                    ))
+                })?
+                .map_err(SendTextError::Rejected)?;
+        }
         if std::env::var("CCXT_WS_DEBUG").is_ok() {
             eprintln!("[wssend] {}", text.chars().take(200).collect::<String>());
         }
@@ -51,10 +97,50 @@ impl ClientState {
             core.try_send(Message::Text(text))
         })
         .unwrap_or_else(|| Err(self.connection_failure().unwrap_or(CLOSED)))
+        .map_err(SendTextError::Transport)
     }
 
     pub fn send_text(&self, text: String) -> bool {
         self.try_send_text(text).is_ok()
+    }
+}
+
+/// Decode a text frame into a `Value` — JSON when it parses, else a raw string.
+pub(super) fn parse_text(t: &str) -> Value {
+    match serde_json::from_str::<serde_json::Value>(t) {
+        Ok(j) => Value::from_json(&j),
+        Err(_) => Value::Str(t.to_string().into()),
+    }
+}
+
+/// Decode a binary frame: try gzip then raw-inflate, fall back to UTF-8 or raw bytes.
+pub(super) fn parse_binary(b: &[u8]) -> Value {
+    use std::io::Read;
+    {
+        let mut d = flate2::read::GzDecoder::new(b);
+        let mut s = String::new();
+        if d.read_to_string(&mut s).is_ok() && !s.is_empty() {
+            return parse_text(&s);
+        }
+    }
+    {
+        let mut d = flate2::read::DeflateDecoder::new(b);
+        let mut s = String::new();
+        if d.read_to_string(&mut s).is_ok() && !s.is_empty() {
+            return parse_text(&s);
+        }
+    }
+    if let Ok(s) = std::str::from_utf8(b) {
+        return parse_text(s);
+    }
+    crate::exchange_stubs::bytes_to_value(b)
+}
+
+/// Decode a binary frame for a client with `decompressBinary` off.
+pub(super) fn parse_raw_binary(b: &[u8]) -> Value {
+    match serde_json::from_slice::<serde_json::Value>(b) {
+        Ok(j) => Value::from_json(&j),
+        Err(_) => crate::exchange_stubs::bytes_to_value(b),
     }
 }
 
@@ -473,4 +559,147 @@ pub(crate) async fn ensure_client_for_exchange(
     });
 
     Ok(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroUsize;
+
+    use super::Message as WsMessage;
+    use super::*;
+    use crate::pro::ws_client::{drop_client, ws_await_flight, ClientHandle};
+
+    #[tokio::test]
+    async fn upgrade_request_carries_option_headers() {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel::<Option<String>>();
+        tokio::spawn(async move {
+            if let Ok((stream, _)) = listener.accept().await {
+                let mut seen = None;
+                let callback = |req: &Request, resp: Response| {
+                    seen = req
+                        .headers()
+                        .get("X-Gate-Size-Decimal")
+                        .map(|v| v.to_str().unwrap().to_string());
+                    Ok(resp)
+                };
+                let ws = tokio_tungstenite::accept_hdr_async(stream, callback)
+                    .await
+                    .unwrap();
+                let _ = tx.send(seen);
+                drop(ws);
+            }
+        });
+        let url = format!("ws://{addr}");
+        let headers = vec![("X-Gate-Size-Decimal".to_string(), "1".to_string())];
+        ensure_client_with_headers(&url, &headers, None, true)
+            .await
+            .expect("connect");
+        assert_eq!(rx.await.unwrap().as_deref(), Some("1"));
+        drop_client(&url);
+    }
+
+    #[tokio::test]
+    async fn outgoing_overflow_closes_only_the_exhausted_epoch() {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("ws://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+                assert!(matches!(ws.next().await, Some(Ok(WsMessage::Close(_)))));
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut fresh = tokio_tungstenite::accept_async(stream).await.unwrap();
+                assert_eq!(
+                    fresh.next().await.unwrap().unwrap(),
+                    WsMessage::Text("fresh".into())
+                );
+            });
+
+            let mut scope = None;
+            RawWsHook::set_queue_limit(&mut scope, NonZeroUsize::new(2));
+            let connect =
+                || ensure_client_for_exchange(&url, &[], None, true, true, scope.as_ref());
+            let old = connect().await.unwrap();
+            let handle = ClientHandle::from_value(old.to_client_value());
+            assert!(handle.future("depth").led);
+            let mut waiting = Box::pin(ws_await_flight(handle.future("depth")));
+            assert!(futures::poll!(&mut waiting).is_pending());
+
+            // The writer cannot drain during these synchronous calls on a current-thread runtime.
+            assert!(old.send_text("first".into()));
+            assert!(old.send_text("second".into()));
+            let error = "[NetworkError] websocket outgoing queue overflow";
+            assert_eq!(old.try_send_text("overflow".into()), Err(error));
+            assert_eq!(old.connection_failure(), Some(error));
+            assert!(old.is_closed());
+            assert_eq!(old.next_message().await, None);
+            old.reset();
+            let Err(observed) = connect().await else {
+                panic!("missing terminal error")
+            };
+            assert_eq!(observed, error);
+            let fresh = connect().await.unwrap();
+            assert_ne!(fresh.connection_epoch(), old.connection_epoch());
+            assert_eq!(old.try_send_text("stale".into()), Err(error));
+            assert!(fresh.send_text("fresh".into()));
+            let failure = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(waiting))
+                .await
+                .unwrap_err();
+            assert_eq!(failure.downcast_ref::<String>(), Some(&observed));
+            server.await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn slow_raw_hook_overflow_signals_gap_before_the_hook_returns() {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("ws://{}", listener.local_addr().unwrap());
+            let (hook_entered, entered) = tokio::sync::oneshot::channel();
+            let (release_hook, release) = tokio::sync::oneshot::channel();
+            let first_callback = std::sync::Mutex::new(Some((hook_entered, release)));
+            let mut scope = None;
+            RawWsHook::set_queue_limit(&mut scope, NonZeroUsize::new(2));
+            RawWsHook::set(
+                &mut scope,
+                Some(Arc::new(move |_, payload| {
+                    let (hook_entered, release) = first_callback
+                        .lock()
+                        .unwrap()
+                        .take()
+                        .expect("queued callbacks must be discarded after overflow");
+                    assert_eq!(payload.bytes(), b"0");
+                    hook_entered.send(()).unwrap();
+                    let _ = release.blocking_recv();
+                })),
+            );
+            let server = tokio::spawn(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+                ws.send(WsMessage::Text("0".into())).await.unwrap();
+                entered.await.unwrap();
+                for number in 1..=4 {
+                    ws.send(WsMessage::Text(number.to_string())).await.unwrap();
+                }
+                assert!(matches!(ws.next().await, Some(Ok(WsMessage::Close(_)))));
+            });
+            let client = ensure_client_for_exchange(&url, &[], None, true, true, scope.as_ref())
+                .await
+                .unwrap();
+            assert_eq!(client.next_message().await, None);
+            let error = "[NetworkError] websocket raw frame queue overflow";
+            assert_eq!(client.take_settled(&[]), Some(Err(Value::from(error))));
+            assert_eq!(client.connection_failure(), Some(error));
+            assert!(client.is_closed());
+            server.await.unwrap();
+            release_hook.send(()).unwrap();
+        })
+        .await
+        .unwrap();
+    }
 }

@@ -155,7 +155,10 @@ async fn assert_replay(
         fixture.name
     );
     let (entry, original_entry) = match case.kind {
-        BinanceMarketData::Trades | BinanceMarketData::Klines | BinanceMarketData::FundingRate => {
+        BinanceMarketData::Trades
+        | BinanceMarketData::AggTrades
+        | BinanceMarketData::Klines
+        | BinanceMarketData::FundingRate => {
             let rows = normalized
                 .as_array()
                 .unwrap_or_else(|| panic!("{} 缺少归一化列表", fixture.name));

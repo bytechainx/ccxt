@@ -1,3 +1,8 @@
+// [INPUT]: 依赖 Rust 原生测试选择器、Git 与 GitLab CI 配置
+// [OUTPUT]: 校验触发范围及原生测试、Clippy 的 CI 命令
+// [POS]: build/tests 中的 Rust 原生 CI 回归测试
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -18,6 +23,7 @@ test('runtime, generator, shared base and dependency changes select native tests
         'rust/venues/okx/src/lib.rs', 'rust/venues-pro/binance/src/lib.rs',
         'rust/ccxt-pro/src/lib.rs', 'rust/ccxt-pro/Cargo.toml', 'rust/ccxt-pro/src/pro/bingx.rs',
         'rust/ccxt-pro/tests/binance_raw_ws.rs', 'rust/ccxt-pro/tests/binance_d7_negatives_ws.rs',
+        'rust/ccxt-pro/tests/binance_d7_ws_extended.rs',
         'rust/ccxt/src/lib.rs', 'rust/ccxt-prediction/src/lib.rs',
         'rust/Cargo.toml', 'rust/Cargo.lock', 'ts/src/base/ws/Cache.ts', 'ts/src/test/base/fixtures/orderRouter.json',
         'build/rustTranspiler.ts',
@@ -68,7 +74,7 @@ test('gitlab pipeline runs native rust checks, clippy and regression tests', () 
     assert.match(rustVerifyJob, /cargo_offline clippy "\$\{pro\[@\]\}" -- -D warnings/);
     assert.match(rustVerifyJob, /nextest_suite ccxt-common "\$\{common\[@\]\}"/);
     assert.match(rustVerifyJob, /nextest_suite ccxt-base "\$\{base\[@\]\}"/);
-    assert.match(rustVerifyJob, /nextest_suite ccxt-pro "\$\{pro\[@\]\}" --test binance_raw_ws --test binance_d7_negatives_ws/);
+    assert.match(rustVerifyJob, /nextest_suite ccxt-pro "\$\{pro\[@\]\}" --test binance_raw_ws --test binance_d7_negatives_ws --test binance_d7_ws_extended\b/);
     assert.match(rustVerifyJob, /doctests ccxt-common "\$\{common\[@\]\}"/);
     assert.match(rustVerifyJob, /doctests ccxt-base "\$\{base\[@\]\}"/);
     assert.match(rustVerifyJob, /for pkg in ccxt ccxt-pro; do/);

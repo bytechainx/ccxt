@@ -1,6 +1,6 @@
-//! [INPUT]: 依赖 tokio-tungstenite 消息类型、flate2 解压器与 ExchangeRuntime 的连接配置
-//! [OUTPUT]: 提供 WebSocket 连接注册表、代次级失败状态与有界发送槽位
-//! [POS]: Pro Exchange 共用接收层入口，按连接键路由，传输/句柄/raw hook/测试拆入同名子目录
+//! [INPUT]: 依赖 tokio-tungstenite 消息类型与 ExchangeRuntime 的连接和发送准入配置
+//! [OUTPUT]: 提供 WebSocket 连接注册表、代次级失败状态、有界发送槽位与原始流入口
+//! [POS]: Pro Exchange 共用收发入口，按连接键路由
 //! [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 #![allow(dead_code)]
@@ -10,6 +10,8 @@ mod raw_hook;
 pub mod raw_stream;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_send_hook;
 mod transport;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -19,14 +21,14 @@ use std::sync::{Arc, LazyLock, OnceLock};
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::Value;
+use crate::{Value, WsSendHook};
 
 pub use handle::{
     begin_flight, flight_handle, url_of, value_on_pong, value_reject, value_reset, value_resolve,
     value_send, value_sub_field_write, value_subs_insert, value_subs_remove, ws_await_flight,
     ClientHandle, Flight,
 };
-pub(crate) use handle::{client_field_live, open_flight, unwrap_ws_outcome};
+pub(crate) use handle::{client_field_live, open_flight, unwrap_ws_outcome, SubscriptionSendGuard};
 pub use raw_hook::client_value;
 pub(crate) use raw_hook::{client_value_for_exchange, put_client_url, registry_url, RawWsHook};
 pub use raw_stream::{RawWsFrame, RawWsStream};
@@ -36,8 +38,8 @@ pub use transport::{ensure_client, ensure_client_with_headers, ensure_client_wit
 const DEFAULT_QUEUE_CAPACITY: usize = 1024;
 
 /// Handle to one per-connection state. The state itself lives on the client
-/// store's owner thread; a handle carries only the key (`url` / `registry_key`)
-/// and the wakeup channel its waiters await.
+/// store's owner thread. A handle carries the connection identity, the
+/// wakeup channel its waiters await, and the current send admission hook.
 pub struct ClientState {
     pub url: String,
     registry_key: String,
@@ -48,6 +50,7 @@ pub struct ClientState {
     /// Bumped by the owner on every observable state change.
     gen_rx: watch::Receiver<u64>,
     shutdown: watch::Receiver<bool>,
+    send_hook: Option<watch::Receiver<Option<WsSendHook>>>,
 }
 
 /// Per-connection state. Created, mutated and dropped only on the client
@@ -209,45 +212,6 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Decode a text frame into a `Value` — JSON when it parses, else a raw string.
-fn parse_text(t: &str) -> Value {
-    match serde_json::from_str::<serde_json::Value>(t) {
-        Ok(j) => Value::from_json(&j),
-        Err(_) => Value::Str(t.to_string().into()),
-    }
-}
-
-/// Decode a binary frame: try gzip then raw-inflate, fall back to UTF-8 or raw bytes.
-fn parse_binary(b: &[u8]) -> Value {
-    use std::io::Read;
-    {
-        let mut d = flate2::read::GzDecoder::new(b);
-        let mut s = String::new();
-        if d.read_to_string(&mut s).is_ok() && !s.is_empty() {
-            return parse_text(&s);
-        }
-    }
-    {
-        let mut d = flate2::read::DeflateDecoder::new(b);
-        let mut s = String::new();
-        if d.read_to_string(&mut s).is_ok() && !s.is_empty() {
-            return parse_text(&s);
-        }
-    }
-    if let Ok(s) = std::str::from_utf8(b) {
-        return parse_text(s);
-    }
-    crate::exchange_stubs::bytes_to_value(b)
-}
-
-/// Decode a binary frame for a client with `decompressBinary` off.
-fn parse_raw_binary(b: &[u8]) -> Value {
-    match serde_json::from_slice::<serde_json::Value>(b) {
-        Ok(j) => Value::from_json(&j),
-        Err(_) => crate::exchange_stubs::bytes_to_value(b),
-    }
-}
-
 impl ClientState {
     pub(crate) fn registry_key(&self) -> &str {
         &self.registry_key
@@ -396,6 +360,9 @@ impl ClientState {
             _ if c.closed => false,
             Some(slot) if slot.open => false,
             Some(slot) => {
+                if matches!(slot.settled, Some(Err(_))) {
+                    slot.settled = None;
+                }
                 slot.open = true;
                 c.futures.insert(h.clone());
                 true
@@ -651,10 +618,15 @@ fn ensure_slot_for_exchange(url: &str, raw_scope: Option<&RawWsHook>) -> Arc<Cli
         None => url.to_owned(),
     };
     let queue_capacity = raw_scope.and_then(|scope| scope.queue_limit);
-    ensure_slot_for_key(registry_key, queue_capacity)
+    let send_hook = raw_scope.map(RawWsHook::subscribe_send_hook);
+    ensure_slot_for_key(registry_key, queue_capacity, send_hook)
 }
 
-fn ensure_slot_for_key(key: String, queue_capacity: Option<NonZeroUsize>) -> Arc<ClientState> {
+fn ensure_slot_for_key(
+    key: String,
+    queue_capacity: Option<NonZeroUsize>,
+    send_hook: Option<watch::Receiver<Option<WsSendHook>>>,
+) -> Arc<ClientState> {
     use std::sync::atomic::{AtomicI64, Ordering};
     static NEXT_EPOCH: AtomicI64 = AtomicI64::new(1);
     client_op(move |s| {
@@ -677,6 +649,7 @@ fn ensure_slot_for_key(key: String, queue_capacity: Option<NonZeroUsize>) -> Arc
             failure: OnceLock::new(),
             gen_rx,
             shutdown: shutdown_rx,
+            send_hook,
         });
         s.clients.insert(
             key,

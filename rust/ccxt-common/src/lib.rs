@@ -1,3 +1,8 @@
+//! [INPUT]: 依赖 ccxt-common 的手写与生成运行时模块
+//! [OUTPUT]: 导出 Exchange、发送准入 Hook、原始 HTTP/WS 传输与响应回调及公用类型
+//! [POS]: ccxt-common crate 入口
+//! [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+
 // CCXT Core – engine runtime library root
 //
 // Encapsulates the hand-written engine (runtime, Value, HTTP, crypto, Precise,
@@ -43,7 +48,7 @@ pub mod pro;
 pub use error::{CaughtError, ExchangeError};
 pub use exchange::{
     Exchange, ExchangeRuntime, ExchangeVisitor, RawHttpClient, RawHttpClientConfig, RawHttpRequest,
-    RawHttpResponse, RestSendHook, TypedExchange,
+    RawHttpResponse, RestSendHook, TypedExchange, WsSendHook,
 };
 pub use order_router::{OrderRouter, RouterResult, RouterVenue};
 pub use params::{Config, Params};

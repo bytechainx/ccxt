@@ -1,12 +1,14 @@
 //! [INPUT]: 依赖 ws_client 注册表、传输层、句柄层与本地回环 WebSocket 服务
-//! [OUTPUT]: 验证订阅、raw hook 隔离、队列溢出与连接代次失效
+//! [OUTPUT]: 验证订阅、接收 Hook 隔离、连接代次失效、单飞等待与帧解码
 //! [POS]: ws_client 单元测试子模块
 //! [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 use super::raw_hook::client_key_of;
+use super::transport::{parse_binary, parse_raw_binary, parse_text};
 use super::*;
-use crate::RawResponseKind;
+use crate::{ExchangeRuntime, RawResponseKind};
 use futures::{SinkExt, StreamExt};
+use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 // ral-51s: a typed `&str` / `Option<&str>` key writes the same entry the boxed `&Value` key wrote
@@ -78,38 +80,6 @@ fn value_reset_rejects_pending_futures() {
 }
 
 #[tokio::test]
-async fn upgrade_request_carries_option_headers() {
-    use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let (tx, rx) = tokio::sync::oneshot::channel::<Option<String>>();
-    tokio::spawn(async move {
-        if let Ok((stream, _)) = listener.accept().await {
-            let mut seen = None;
-            let callback = |req: &Request, resp: Response| {
-                seen = req
-                    .headers()
-                    .get("X-Gate-Size-Decimal")
-                    .map(|v| v.to_str().unwrap().to_string());
-                Ok(resp)
-            };
-            let ws = tokio_tungstenite::accept_hdr_async(stream, callback)
-                .await
-                .unwrap();
-            let _ = tx.send(seen);
-            drop(ws);
-        }
-    });
-    let url = format!("ws://{addr}");
-    let headers = vec![("X-Gate-Size-Decimal".to_string(), "1".to_string())];
-    ensure_client_with_headers(&url, &headers, None, true)
-        .await
-        .expect("connect");
-    assert_eq!(rx.await.unwrap().as_deref(), Some("1"));
-    drop_client(&url);
-}
-
-#[tokio::test]
 async fn transport_roundtrip() {
     let url = spawn_mock_server().await;
     let client = ensure_client(&url, None, true).await.expect("connect");
@@ -140,109 +110,8 @@ async fn transport_roundtrip() {
     drop_client(&url);
 }
 
-#[tokio::test]
-async fn outgoing_overflow_closes_only_the_exhausted_epoch() {
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("ws://{}", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
-            assert!(matches!(ws.next().await, Some(Ok(WsMessage::Close(_)))));
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut fresh = tokio_tungstenite::accept_async(stream).await.unwrap();
-            assert_eq!(
-                fresh.next().await.unwrap().unwrap(),
-                WsMessage::Text("fresh".into())
-            );
-        });
-
-        let mut scope = None;
-        RawWsHook::set_queue_limit(&mut scope, NonZeroUsize::new(2));
-        let connect = || ensure_client_for_exchange(&url, &[], None, true, true, scope.as_ref());
-        let old = connect().await.unwrap();
-        let handle = ClientHandle::from_value(old.to_client_value());
-        assert!(handle.future("depth").led);
-        let mut waiting = Box::pin(ws_await_flight(handle.future("depth")));
-        assert!(futures::poll!(&mut waiting).is_pending());
-
-        // The writer cannot drain during these synchronous calls on a current-thread runtime.
-        assert!(old.send_text("first".into()));
-        assert!(old.send_text("second".into()));
-        let error = "[NetworkError] websocket outgoing queue overflow";
-        assert_eq!(old.try_send_text("overflow".into()), Err(error));
-        assert_eq!(old.connection_failure(), Some(error));
-        assert!(old.is_closed());
-        assert_eq!(old.next_message().await, None);
-        old.reset();
-        let Err(observed) = connect().await else {
-            panic!("missing terminal error")
-        };
-        assert_eq!(observed, error);
-        let fresh = connect().await.unwrap();
-        assert_ne!(fresh.connection_epoch(), old.connection_epoch());
-        assert_eq!(old.try_send_text("stale".into()), Err(error));
-        assert!(fresh.send_text("fresh".into()));
-        let failure = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(waiting))
-            .await
-            .unwrap_err();
-        assert_eq!(failure.downcast_ref::<String>(), Some(&observed));
-        server.await.unwrap();
-    })
-    .await
-    .unwrap();
-}
-
-#[tokio::test]
-async fn slow_raw_hook_overflow_signals_gap_before_the_hook_returns() {
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("ws://{}", listener.local_addr().unwrap());
-        let (hook_entered, entered) = tokio::sync::oneshot::channel();
-        let (release_hook, release) = tokio::sync::oneshot::channel();
-        let first_callback = std::sync::Mutex::new(Some((hook_entered, release)));
-        let mut scope = None;
-        RawWsHook::set_queue_limit(&mut scope, NonZeroUsize::new(2));
-        RawWsHook::set(
-            &mut scope,
-            Some(Arc::new(move |_, payload| {
-                let (hook_entered, release) = first_callback
-                    .lock()
-                    .unwrap()
-                    .take()
-                    .expect("queued callbacks must be discarded after overflow");
-                assert_eq!(payload.bytes(), b"0");
-                hook_entered.send(()).unwrap();
-                let _ = release.blocking_recv();
-            })),
-        );
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
-            ws.send(WsMessage::Text("0".into())).await.unwrap();
-            entered.await.unwrap();
-            for number in 1..=4 {
-                ws.send(WsMessage::Text(number.to_string())).await.unwrap();
-            }
-            assert!(matches!(ws.next().await, Some(Ok(WsMessage::Close(_)))));
-        });
-        let client = ensure_client_for_exchange(&url, &[], None, true, true, scope.as_ref())
-            .await
-            .unwrap();
-        assert_eq!(client.next_message().await, None);
-        let error = "[NetworkError] websocket raw frame queue overflow";
-        assert_eq!(client.take_settled(&[]), Some(Err(Value::from(error))));
-        assert_eq!(client.connection_failure(), Some(error));
-        assert!(client.is_closed());
-        server.await.unwrap();
-        release_hook.send(()).unwrap();
-    })
-    .await
-    .unwrap();
-}
-
-struct TestWsCore {
-    exchange: crate::exchange::Exchange,
+pub(super) struct TestWsCore {
+    pub(super) exchange: crate::exchange::Exchange,
 }
 impl std::ops::Deref for TestWsCore {
     type Target = crate::exchange::Exchange;
@@ -279,7 +148,6 @@ impl crate::exchange_generated::ExchangeBase for TestWsCore {
 
 #[tokio::test]
 async fn watch_drive_loop_end_to_end() {
-    use crate::exchange::ExchangeRuntime;
     let url = spawn_mock_server().await;
     let mut core = TestWsCore {
         exchange: crate::exchange::Exchange::new(None),
@@ -301,7 +169,6 @@ async fn watch_drive_loop_end_to_end() {
 async fn raw_hook_receives_original_messages_before_json_and_decompression() {
     use std::io::Write;
     use std::sync::Mutex;
-    use std::time::Duration;
     use tokio_tungstenite::tungstenite::protocol::frame::{
         coding::{Data, OpCode},
         Frame,
@@ -385,9 +252,7 @@ async fn raw_hook_receives_original_messages_before_json_and_decompression() {
 
 #[tokio::test]
 async fn raw_hook_is_isolated_by_exchange_at_the_same_url_and_can_be_disabled() {
-    use crate::exchange::ExchangeRuntime;
     use std::sync::Mutex;
-    use std::time::Duration;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}", listener.local_addr().unwrap());
@@ -478,9 +343,6 @@ async fn raw_hook_is_isolated_by_exchange_at_the_same_url_and_can_be_disabled() 
 
 #[tokio::test]
 async fn dropping_hooked_exchange_settles_pending_ws_flight_without_panic() {
-    use crate::exchange::ExchangeRuntime;
-    use std::time::Duration;
-
     let url = "ws://drop-settle-flight.test";
     let mut exchange = TestWsCore {
         exchange: crate::exchange::Exchange::new(None),
@@ -523,9 +385,7 @@ async fn dropping_hooked_exchange_settles_pending_ws_flight_without_panic() {
 
 #[tokio::test]
 async fn nested_watch_on_same_url_with_distinct_instances_drives_both() {
-    use crate::exchange::ExchangeRuntime;
     use std::sync::Mutex;
-    use std::time::Duration;
 
     struct NestedParentCore {
         exchange: crate::exchange::Exchange,

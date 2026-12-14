@@ -43,6 +43,7 @@ impl ReplayCase {
         };
         let endpoint = match self.kind {
             BinanceMarketData::Trades => "trades",
+            BinanceMarketData::AggTrades => "aggTrades",
             BinanceMarketData::Klines => "klines",
             BinanceMarketData::BookTicker => "ticker/bookTicker",
             BinanceMarketData::Ticker24h => "ticker/24hr",

@@ -1,13 +1,102 @@
-//! [INPUT]: 依赖 ws_client 注册表、raw_hook 连接键编解码与 Value 运行时
-//! [OUTPUT]: 提供 ClientHandle、Flight 单飞等待以及 Value 桥接函数
+//! [INPUT]: 依赖 ws_client 注册表、发送准入入口、连接键编解码与 Value 运行时
+//! [OUTPUT]: 提供 ClientHandle、Flight 单飞等待、订阅发送回滚与匹配的传输故障确认
 //! [POS]: ws_client 的上层句柄与单飞调度子模块
 //! [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 use std::sync::Arc;
 
 use super::raw_hook::{client_key_from_fields, client_key_of};
-use super::{ensure_slot, get_client, get_client_for_epoch, put_client_url, registry_url};
+use super::{
+    core_flight_settle, ensure_slot, get_client, get_client_for_epoch, put_client_url,
+    registry_url, ClientState,
+};
 use crate::Value;
+
+/// Roll back pending state if a watch exits before its subscription is sent.
+pub(crate) struct SubscriptionSendGuard<'a> {
+    client: &'a ClientState,
+    hashes: &'a [String],
+    added: Vec<String>,
+    error: Option<String>,
+    consume_failure: bool,
+    armed: bool,
+}
+
+impl<'a> SubscriptionSendGuard<'a> {
+    pub(crate) fn new(client: &'a ClientState, hashes: &'a [String]) -> Self {
+        Self {
+            client,
+            hashes,
+            added: Vec::new(),
+            error: None,
+            consume_failure: false,
+            armed: true,
+        }
+    }
+
+    pub(crate) fn subscribe(&mut self, hashes: Vec<String>, subscription: Value) -> bool {
+        for hash in hashes {
+            if self.client.subscribe_once(&hash, subscription.clone()) {
+                self.added.push(hash);
+            }
+        }
+        !self.added.is_empty()
+    }
+
+    pub(crate) fn record_error(&mut self, error: &str, consume_failure: bool) {
+        self.error = Some(error.to_owned());
+        self.consume_failure = consume_failure;
+    }
+
+    pub(crate) fn disarm(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for SubscriptionSendGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.client.reject_subscription_send(
+                self.hashes,
+                std::mem::take(&mut self.added),
+                self.error
+                    .as_deref()
+                    .unwrap_or("[ExchangeError] websocket subscription send interrupted"),
+                self.consume_failure,
+            );
+        }
+    }
+}
+
+impl ClientState {
+    fn reject_subscription_send(
+        &self,
+        hashes: &[String],
+        added: Vec<String>,
+        error: &str,
+        consume_failure: bool,
+    ) {
+        let hashes = hashes.to_vec();
+        let error_str = error.to_owned();
+        self.with_current_mut(move |core| {
+            // Acknowledge only the transport failure reported by the sending watch.
+            if consume_failure
+                && core.failure_pending
+                && core.handle.connection_failure() == Some(error_str.as_str())
+            {
+                let _ = core.take_failure();
+            }
+            let error = Value::from(error_str);
+            for hash in added {
+                core.subscriptions.remove(&hash);
+            }
+            for hash in hashes {
+                core_flight_settle(core, &hash, Err(error.clone()));
+                core.futures.remove(&hash);
+            }
+        });
+    }
+}
 
 /// `client.subscriptions[key] = val` written on a tagged snapshot.
 pub fn value_subs_insert(url: &str, epoch: i64, key: &str, val: Value) {
@@ -386,7 +475,7 @@ pub fn value_reject(client: &Value, err: Value, hash: Option<&str>) -> Value {
     err
 }
 
-/// `client.send(message)` routed by connection key.
+/// `client.send(message)` routed by connection key through text send admission.
 pub fn value_send(client: &Value, args: &[Value]) -> Value {
     if let Some(current) = current_handle(client) {
         let payload = match args.first() {
@@ -394,7 +483,7 @@ pub fn value_send(client: &Value, args: &[Value]) -> Value {
             Some(v) => v.to_json().to_string(),
             None => String::new(),
         };
-        current.send_text(payload);
+        let _ = current.try_send_text(payload);
     }
     Value::Null
 }

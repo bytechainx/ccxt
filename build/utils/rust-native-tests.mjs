@@ -1,3 +1,8 @@
+// [INPUT]: 读取 Git 变更路径与 Rust 原生测试的触发范围
+// [OUTPUT]: 判断变更是否触发 Rust 原生测试
+// [POS]: CI 使用的 Rust 原生测试选择器
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 

@@ -1,6 +1,6 @@
-//! [INPUT]: 依赖 ws_client 的连接注册表与 raw_payload 的解码前回调分发
-//! [OUTPUT]: 提供按实例隔离的 RawWsHook、有界原始帧派发与连接键编解码
-//! [POS]: ws_client 的 raw hook 与私有连接隔离管理子模块
+//! [INPUT]: 依赖连接注册表、解码前回调分发与 WsSendHook
+//! [OUTPUT]: 管理实例级收发 Hook、私有连接清理与连接键编解码
+//! [POS]: ws_client 的 Hook 与私有连接作用域子模块
 //! [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 use std::num::NonZeroUsize;
@@ -12,13 +12,14 @@ use tokio_tungstenite::tungstenite::Message;
 use super::transport::dispatch_data;
 use super::{client_op, ensure_slot_for_exchange, ClientCore, ClientState};
 use crate::raw_payload::emit_raw_response;
-use crate::{RawResponseHook, RawResponseKind, Value};
+use crate::{RawResponseHook, RawResponseKind, Value, WsSendHook};
 
-// 启用采集的实例拥有私有连接。watch 通道允许在连接上替换或清除回调，
-// sender 释放时先结算等待中的 Flight，再唤醒接收任务并移除私有连接。
+// 私有连接共用一个作用域 ID。watch 通道让已有连接观察到 Hook 的替换或清除。
+// 作用域销毁时唤醒接收任务和 Flight 等待者，再移除私有连接。
 pub(crate) struct RawWsHook {
     id: u64,
     sender: watch::Sender<Option<RawResponseHook>>,
+    send_hook: watch::Sender<Option<WsSendHook>>,
     pub(super) queue_limit: Option<NonZeroUsize>,
 }
 
@@ -26,9 +27,11 @@ impl RawWsHook {
     fn new() -> Self {
         static NEXT_SCOPE_ID: AtomicU64 = AtomicU64::new(1);
         let (sender, _) = watch::channel(None);
+        let (send_hook, _) = watch::channel(None);
         Self {
             id: NEXT_SCOPE_ID.fetch_add(1, Ordering::Relaxed),
             sender,
+            send_hook,
             queue_limit: None,
         }
     }
@@ -40,6 +43,19 @@ impl RawWsHook {
         if let Some(scope) = scope {
             scope.sender.send_replace(hook);
         }
+    }
+
+    pub(crate) fn set_send_hook(scope: &mut Option<Self>, hook: Option<WsSendHook>) {
+        if hook.is_some() {
+            scope.get_or_insert_with(Self::new);
+        }
+        if let Some(scope) = scope {
+            scope.send_hook.send_replace(hook);
+        }
+    }
+
+    pub(super) fn subscribe_send_hook(&self) -> watch::Receiver<Option<WsSendHook>> {
+        self.send_hook.subscribe()
     }
 
     pub(crate) fn set_queue_limit(scope: &mut Option<Self>, limit: Option<NonZeroUsize>) {
@@ -101,6 +117,7 @@ impl Drop for RawWsHook {
             }
             store.clients.retain(|key, _| !key.starts_with(&prefix));
         });
+        self.send_hook.send_replace(None);
     }
 }
 
