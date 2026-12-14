@@ -7,6 +7,7 @@
 
 mod handle;
 mod raw_hook;
+pub mod raw_stream;
 #[cfg(test)]
 mod tests;
 mod transport;
@@ -28,6 +29,7 @@ pub use handle::{
 pub(crate) use handle::{client_field_live, open_flight, unwrap_ws_outcome};
 pub use raw_hook::client_value;
 pub(crate) use raw_hook::{client_value_for_exchange, put_client_url, registry_url, RawWsHook};
+pub use raw_stream::{RawWsFrame, RawWsStream};
 pub(crate) use transport::ensure_client_for_exchange;
 pub use transport::{ensure_client, ensure_client_with_headers, ensure_client_with_options};
 

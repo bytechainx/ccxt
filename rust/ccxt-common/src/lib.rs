@@ -14,16 +14,18 @@ mod crypto_compat;
 pub(crate) mod datetime_compat;
 pub(crate) use crypto_compat::{ecdsa, pkcs1v15};
 pub(crate) use rand_core;
-pub(crate) use rsa_backend::{pkcs1, pkcs8, signature, Pkcs1v15Encrypt, PrivateKey as RsaPrivateKey};
+pub(crate) use rsa_backend::{
+    pkcs1, pkcs8, signature, Pkcs1v15Encrypt, PrivateKey as RsaPrivateKey,
+};
 
 pub mod error;
-pub mod value;
-pub mod types;
-pub mod params;
 pub mod exchange;
+pub mod params;
 pub mod precise;
-pub mod runtime;
 pub mod raw_payload;
+pub mod runtime;
+pub mod types;
+pub mod value;
 
 pub mod exchange_errors;
 pub mod exchange_stubs;
@@ -38,12 +40,16 @@ pub mod pro;
 
 // ── top-level re-exports ──────────────────────────────────────────────────────
 
-pub use error::{ExchangeError, CaughtError};
+pub use error::{CaughtError, ExchangeError};
+pub use exchange::{
+    Exchange, ExchangeRuntime, ExchangeVisitor, RawHttpClient, RawHttpClientConfig, RawHttpRequest,
+    RawHttpResponse, RestSendHook, TypedExchange,
+};
+pub use order_router::{OrderRouter, RouterResult, RouterVenue};
 pub use params::{Config, Params};
-pub use value::{Value, get_value, set_value, safe_string, safe_number, safe_integer, safe_bool};
-pub use exchange::{Exchange, ExchangeRuntime, RestSendHook, TypedExchange, ExchangeVisitor};
-pub use order_router::{OrderRouter, RouterVenue, RouterResult};
+pub use pro::ws_client::{RawWsFrame, RawWsStream};
 pub use raw_payload::{LosslessJson, RawJsonError, RawPayload, RawResponseHook, RawResponseKind};
+pub use value::{get_value, safe_bool, safe_integer, safe_number, safe_string, set_value, Value};
 
 /// Convenience Result alias used throughout the crate.
 pub type Result<T> = std::result::Result<T, ExchangeError>;
