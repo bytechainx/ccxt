@@ -198,6 +198,31 @@ impl ClientHandle {
     pub fn get_subscription<'k>(&self, key: impl Into<Option<&'k str>>) -> Value {
         handle_get(&self.subscriptions, key.into())
     }
+    /// Update a live subscription only if it still belongs to this request.
+    pub fn update_subscription_for_request<R, F>(
+        &self,
+        hash: &str,
+        request_id: Value,
+        update: F,
+    ) -> Option<R>
+    where
+        R: Send + 'static,
+        F: FnOnce(&mut indexmap::IndexMap<String, Value>) -> R + Send + 'static,
+    {
+        let hash = hash.to_owned();
+        current_handle(&self.value)?
+            .with_current(move |core| {
+                let Value::Dict(fields) = core.subscriptions.get_mut(&hash)? else {
+                    return None;
+                };
+                if fields.get("id") != Some(&request_id) {
+                    return None;
+                }
+                Some(update(Arc::make_mut(fields)))
+            })
+            .flatten()
+    }
+
     pub fn subscription_keys(&self) -> Vec<Value> {
         crate::runtime::object_keys(&self.subscriptions)
             .as_array()

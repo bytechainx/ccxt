@@ -736,6 +736,7 @@ export default class binance extends binanceRest {
      * @param {string} symbol unified symbol of the market to fetch the order book for
      * @param {int} [limit] the maximum amount of order book entries to return
      * @param {object} [params] extra parameters specific to the exchange API endpoint
+     * @param {object} [params.snapshot] caller-provided unified order book snapshot with an integer nonce and an optional matching symbol, used to skip the REST snapshot request
      * @returns {object} A dictionary of [order book structures]{@link https://docs.ccxt.com/?id=order-book-structure}
      */
     override async watchOrderBook (symbol: string, limit: Int = undefined, params: Dict = {}): Promise<OrderBook> {
@@ -766,6 +767,7 @@ export default class binance extends binanceRest {
      * @param {string[]} symbols unified array of symbols
      * @param {int} [limit] the maximum amount of order book entries to return
      * @param {object} [params] extra parameters specific to the exchange API endpoint
+     * @param {object} [params.snapshot] single-symbol subscriptions only, a unified order book snapshot with an integer nonce and an optional matching symbol, used to skip the REST snapshot request
      * @param {boolean} [params.rpi] *future only* set to true to use the RPI endpoint
      * @returns {object} an [order book structure]{@link https://docs.ccxt.com/?id=order-book-structure}
      */
@@ -793,6 +795,27 @@ export default class binance extends binanceRest {
         const [ watchOrderBookRateOption, paramsRate ] = this.handleOptionStringAndParams (params, 'watchOrderBookForSymbols', 'watchOrderBookRate', '100');
         let watchOrderBookRate: Str = watchOrderBookRateOption;
         const [ rpi, paramsRpi ] = this.handleOptionBoolAndParams (paramsRate, 'watchOrderBookForSymbols', 'rpi', false);
+        const providedSnapshot = this.safeDict (paramsRpi, 'snapshot');
+        let snapshot: NullableDict = undefined;
+        if (providedSnapshot !== undefined) {
+            if (symbolsNormalized.length > 1) {
+                throw new BadRequest (this.id + ' watchOrderBookForSymbols() snapshot requires a single symbol');
+            }
+            const targetSymbol = symbolsNormalized[0];
+            const rawSymbol = this.safeValue (providedSnapshot, 'symbol');
+            if ((rawSymbol !== undefined) && (rawSymbol !== '') && (rawSymbol !== targetSymbol)) {
+                throw new BadRequest (this.id + ' watchOrderBookForSymbols() snapshot symbol does not match ' + targetSymbol);
+            }
+            const rawNonce = this.safeValue (providedSnapshot, 'nonce');
+            const numericNonce = this.safeFloat (providedSnapshot, 'nonce');
+            // Python treats booleans as numbers in the transpiled type check.
+            if ((typeof rawNonce === 'boolean') || (typeof rawNonce !== 'number') || (numericNonce === undefined) || !(numericNonce >= -9007199254740991 && numericNonce <= 9007199254740991) || !this.isRoundNumber (numericNonce)) {
+                throw new ArgumentsRequired (this.id + ' watchOrderBookForSymbols() snapshot requires a safe integer nonce');
+            }
+            const nonce = this.safeInteger (providedSnapshot, 'nonce');
+            snapshot = this.extend (providedSnapshot, { 'symbol': targetSymbol, 'nonce': nonce });
+        }
+        const requestParams = this.omit (paramsRpi, 'snapshot');
         if (rpi && type === 'linear') {
             name = 'rpiDepth';
             watchOrderBookRate = '500';
@@ -827,9 +850,12 @@ export default class binance extends binanceRest {
             'method': this.handleOrderBookSubscription,
             'limit': limit,
             'type': type,
-            'params': paramsRpi,
+            'params': requestParams,
         };
-        const orderbook: WsOrderBook = await this.watchMultiple (url, messageHashes, this.extend (request, paramsRpi), subscribeHashes, subscription);
+        if (snapshot !== undefined) {
+            subscription['snapshot'] = snapshot;
+        }
+        const orderbook: WsOrderBook = await this.watchMultiple (url, messageHashes, this.extend (request, requestParams), subscribeHashes, subscription);
         return orderbook.limit ();
     }
 
@@ -1012,11 +1038,22 @@ export default class binance extends binanceRest {
             const defaultLimit = this.safeInteger (this.options, 'watchOrderBookLimit', 1000);
             const type = this.safeString (subscription, 'type');
             const limit = this.safeInteger (subscription, 'limit', defaultLimit);
-            const params = this.safeDict (subscription, 'params');
-            // 3. Get a depth snapshot from https://www.binance.com/api/v1/depth?symbol=BNBBTC&limit=1000 .
-            // todo: this is a synch blocking call - make it async
-            // default 100, max 1000, valid limits 5, 10, 20, 50, 100, 500, 1000
-            const snapshot = await this.fetchRestOrderBookSafe (symbol, limit, params);
+            const activeSubscription = this.safeDict (client.subscriptions, messageHash);
+            let snapshot: NullableDict = undefined;
+            let initialSpotSnapshotNonce: Int = undefined;
+            if ((activeSubscription !== undefined) && (this.safeString (activeSubscription, 'id') === this.safeString (subscription, 'id'))) {
+                snapshot = this.safeDict (activeSubscription, 'snapshot');
+                const updatedSubscription = this.omit (activeSubscription, [ 'snapshot', 'snapshotNonce' ]);
+                if ((type === 'spot') && (snapshot !== undefined)) {
+                    initialSpotSnapshotNonce = this.safeInteger (snapshot, 'nonce');
+                    updatedSubscription['snapshotNonce'] = initialSpotSnapshotNonce;
+                }
+                client.subscriptions[messageHash] = updatedSubscription;
+            }
+            if (snapshot === undefined) {
+                const params = this.safeDict (subscription, 'params');
+                snapshot = await this.fetchRestOrderBookSafe (symbol, limit, params);
+            }
             if (this.safeValue (this.orderbooks, symbol) === undefined) {
                 // if the orderbook is dropped before the snapshot is received
                 return;
@@ -1056,8 +1093,10 @@ export default class binance extends binanceRest {
                     if (u <= snapshotNonce) {
                         continue;
                     }
-                    // 5. The first processed event should have U <= lastUpdateId+1 AND u >= lastUpdateId+1
-                    if (((U - 1) <= snapshotNonce) && ((u - 1) >= snapshotNonce)) {
+                    const firstUpdate = (initialSpotSnapshotNonce === undefined) || (initialSpotSnapshotNonce === snapshotNonce);
+                    // 5. The first processed event should overlap lastUpdateId+1. Subsequent Spot events must be contiguous.
+                    const startsAtNextNonce = (U - 1) === snapshotNonce;
+                    if ((firstUpdate && ((U - 1) <= snapshotNonce) && ((u - 1) >= snapshotNonce)) || startsAtNextNonce) {
                         this.handleOrderBookMessage (client, messageItem, orderbook);
                     }
                 }
@@ -1159,9 +1198,11 @@ export default class binance extends binanceRest {
                     // spot
                     // 4. Drop any event where u is <= lastUpdateId in the snapshot
                     if (u > nonce) {
-                        const timestamp = this.safeInteger (orderbook, 'timestamp');
+                        const subscription = this.safeDict (client.subscriptions, messageHash);
+                        const snapshotNonce = this.safeInteger (subscription, 'snapshotNonce');
+                        const firstUpdate = (snapshotNonce !== undefined) ? (snapshotNonce === nonce) : (this.safeInteger (orderbook, 'timestamp') === undefined);
                         let conditional: Bool = undefined;
-                        if (timestamp === undefined) {
+                        if (firstUpdate) {
                             // 5. The first processed event should have U <= lastUpdateId+1 AND u >= lastUpdateId+1
                             conditional = ((U - 1) <= nonce) && ((u - 1) >= nonce);
                         } else {

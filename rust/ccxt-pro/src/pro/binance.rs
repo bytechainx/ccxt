@@ -1182,6 +1182,7 @@ impl Binance {
  * @param {string} symbol unified symbol of the market to fetch the order book for
  * @param {int} [limit] the maximum amount of order book entries to return
  * @param {object} [params] extra parameters specific to the exchange API endpoint
+ * @param {object} [params.snapshot] caller-provided unified order book snapshot with an integer nonce and an optional matching symbol, used to skip the REST snapshot request
  * @returns {object} A dictionary of [order book structures]{@link https://docs.ccxt.com/?id=order-book-structure}
  */
     pub async fn watch_order_book(&mut self, symbol: &str, limit: Option<i64>, params: impl Into<crate::Params> + Send) -> crate::Result<crate::types::OrderBook> {
@@ -1220,6 +1221,7 @@ impl Binance {
  * @param {string[]} symbols unified array of symbols
  * @param {int} [limit] the maximum amount of order book entries to return
  * @param {object} [params] extra parameters specific to the exchange API endpoint
+ * @param {object} [params.snapshot] single-symbol subscriptions only, a unified order book snapshot with an integer nonce and an optional matching symbol, used to skip the REST snapshot request
  * @param {boolean} [params.rpi] *future only* set to true to use the RPI endpoint
  * @returns {object} an [order book structure]{@link https://docs.ccxt.com/?id=order-book-structure}
  */
@@ -1262,6 +1264,28 @@ impl Binance {
         let rpiparamsRpiVariable: Vec<Value> = self.handle_option_bool_and_params(&paramsRate, Value::Str("watchOrderBookForSymbols".into()), Value::Str("rpi".into()), &[Value::Bool(false)]).as_array().cloned().unwrap_or_default();
         let mut rpi: bool = rpiparamsRpiVariable.get(0).and_then(Value::as_bool) == Some(true);
         let mut paramsRpi: crate::value::Dict = rpiparamsRpiVariable.get(1).cloned().unwrap_or(Value::Null).into_dict();
+        let mut providedSnapshot = self.safe_dict_k(&paramsRpi, "snapshot", &[]).into_opt_dict();
+        if let Some(snapshot) = &mut providedSnapshot {
+            let symbols = symbolsNormalized.as_deref().map(Vec::as_slice).unwrap_or_default();
+            if symbols.len() > 1 {
+                panic!("{}", crate::exchange_errors::bad_request(format!("{} watchOrderBookForSymbols() snapshot requires a single symbol", self.id)));
+            }
+            let symbol = &symbols[0];
+            if snapshot.get("symbol").is_some_and(|value| {
+                !matches!(value, Value::Null) && value.as_str() != Some("") && value != symbol
+            }) {
+                panic!("{}", crate::exchange_errors::bad_request(format!("{} watchOrderBookForSymbols() snapshot symbol does not match {symbol}", self.id)));
+            }
+            let Some(nonce) = snapshot.get("nonce").and_then(Value::as_f64).filter(|nonce| {
+                (-9007199254740991.0..=9007199254740991.0).contains(nonce) && nonce.fract() == 0.0
+            }) else {
+                panic!("{}", crate::exchange_errors::arguments_required(format!("{} watchOrderBookForSymbols() snapshot requires a safe integer nonce", self.id)));
+            };
+            let snapshot = std::sync::Arc::make_mut(snapshot);
+            snapshot.insert("symbol".into(), symbol.clone());
+            snapshot.insert("nonce".into(), Value::Int(nonce as i64));
+        }
+        let mut requestParams: crate::value::Dict = self.omit(&paramsRpi, Value::Str("snapshot".into()), &[]).into_dict();
         if rpi && (type_var == "linear") {
             name = "rpiDepth".to_string();
             watchOrderBookRate = Some("500".to_string());
@@ -1303,10 +1327,13 @@ impl Binance {
                 m.insert("method".to_string(), Value::Str("handle_order_book_subscription".into()).clone());
                 m.insert("limit".to_string(), limit);
                 m.insert("type".to_string(), Value::from(type_var));
-                m.insert("params".to_string(), Value::from(&paramsRpi));
+                m.insert("params".to_string(), Value::from(&requestParams));
             m
         });
-        let __ws_arg_3 = self.extend(Value::Map(request), &[&paramsRpi]);
+        if let Some(snapshot) = providedSnapshot {
+            subscription.insert("snapshot".into(), Value::Dict(snapshot));
+        }
+        let __ws_arg_3 = self.extend(Value::Map(request), &[&requestParams]);
         let mut orderbook: Value = self.watch_multiple(url.as_str(), Value::from(messageHashes), __ws_arg_3, Value::from(subscribeHashes), Value::Map(subscription)).await;
         return orderbook.limit();
         Value::Null
@@ -1559,11 +1586,27 @@ impl Binance {
             let mut defaultLimit: i64 = self.safe_integer_k(self.options.clone(), "watchOrderBookLimit", &[Value::Int(1000)]).as_i64().unwrap_or(1000);
             let mut type_var: Option<String> = self.safe_string_k_opt(subscription.clone(), "type", &[]);
             let mut limit: Option<i64> = self.safe_integer_k(subscription.clone(), "limit", &[Value::from(defaultLimit)]).as_i64();
-            let mut params: Option<crate::value::Dict> = self.safe_dict_k(subscription, "params", &[]).into_opt_dict();
-            // 3. Get a depth snapshot from https://www.binance.com/api/v1/depth?symbol=BNBBTC&limit=1000 .
-            // todo: this is a synch blocking call - make it async
-            // default 100, max 1000, valid limits 5, 10, 20, 50, 100, 500, 1000
-            let mut snapshot: Value = self.fetch_rest_order_book_safe(Value::from(symbol.as_str()), &[Value::from(limit), params.map_or(Value::Null, Value::Dict)]).await;
+            let request_id = self.safe_value_k(&subscription, "id", &[]);
+            let is_spot = type_var.as_deref() == Some("spot");
+            let (mut snapshot, initial_spot_snapshot_nonce) = __ch
+                .update_subscription_for_request(&messageHash, request_id, move |fields| {
+                    let snapshot = fields.shift_remove("snapshot").filter(Value::is_map).unwrap_or_default();
+                    fields.shift_remove("snapshotNonce");
+                    let initial_nonce = if is_spot {
+                        snapshot.as_map().and_then(|book| book.get("nonce")).and_then(Value::as_i64)
+                    } else {
+                        None
+                    };
+                    if let Some(nonce) = initial_nonce {
+                        fields.insert("snapshotNonce".into(), Value::Int(nonce));
+                    }
+                    (snapshot, initial_nonce)
+                })
+                .unwrap_or_default();
+            if snapshot == Value::Null {
+                let mut params: Option<crate::value::Dict> = self.safe_dict_k(subscription, "params", &[]).into_opt_dict();
+                snapshot = self.fetch_rest_order_book_safe(Value::from(symbol.as_str()), &[Value::from(limit), params.map_or(Value::Null, Value::Dict)]).await;
+            }
             if (self.orderbooks.lookup(&symbol).is_none()) {
                 return Value::Null;
             }
@@ -1605,8 +1648,12 @@ impl Binance {
                     if (u.is_some() && snapshotNonce.is_some() && u <= snapshotNonce) {
                         continue;
                     }
-                    // 5. The first processed event should have U <= lastUpdateId+1 AND u >= lastUpdateId+1
-                    if (matches!((((if let Some(__l) = U { Some(__l - 1) } else { None })), snapshotNonce), (Some(__l), Some(__r)) if (__l as f64) <= (__r as f64))) && (matches!((((if let Some(__l) = u { Some(__l - 1) } else { None })), snapshotNonce), (Some(__l), Some(__r)) if (__l as f64) >= (__r as f64))) {
+                    let first_update = initial_spot_snapshot_nonce.is_none() || initial_spot_snapshot_nonce == snapshotNonce;
+                    // 5. The first processed event should overlap lastUpdateId+1. Subsequent Spot events must be contiguous.
+                    let previous_first = U.and_then(|first| first.checked_sub(1));
+                    let previous_last = u.and_then(|last| last.checked_sub(1));
+                    let starts_at_next_nonce = previous_first == snapshotNonce;
+                    if (first_update && previous_first.is_some() && previous_first <= snapshotNonce && previous_last >= snapshotNonce) || starts_at_next_nonce {
                         self.handle_order_book_message(client.clone(), messageItem, Value::from(&orderbook));
                     }
                 }
@@ -1712,16 +1759,22 @@ impl Binance {
                     // spot
                     // 4. Drop any event where u is <= lastUpdateId in the snapshot
                     if (u.is_some() && nonce.is_some() && u > nonce) {
-                        let mut timestamp: Option<i64> = self.safe_integer_k(Value::from(&orderbook), "timestamp", &[]).as_i64();
-                        let mut conditional: Option<bool> = None;
-                        if (timestamp.is_none()) {
+                        let subscription = __ch.get_subscription(messageHash.as_str());
+                        let snapshot_nonce = self.safe_integer_k(&subscription, "snapshotNonce", &[]).as_i64();
+                        let first_update = if snapshot_nonce.is_some() {
+                            snapshot_nonce == nonce
+                        } else {
+                            self.safe_integer_k(Value::from(&orderbook), "timestamp", &[]).as_i64().is_none()
+                        };
+                        let previous_first = U.and_then(|first| first.checked_sub(1));
+                        let conditional = if first_update {
                             // 5. The first processed event should have U <= lastUpdateId+1 AND u >= lastUpdateId+1
-                            conditional = Some((matches!((((if let Some(__l) = U { Some(__l - 1) } else { None })), nonce), (Some(__l), Some(__r)) if (__l as f64) <= (__r as f64))) && (matches!((((if let Some(__l) = u { Some(__l - 1) } else { None })), nonce), (Some(__l), Some(__r)) if (__l as f64) >= (__r as f64))));
-                        }  else {
+                            previous_first.is_some() && previous_first <= nonce && u.and_then(|last| last.checked_sub(1)) >= nonce
+                        } else {
                             // 6. While listening to the stream, each new event's U should be equal to the previous event's u+1.
-                            conditional = Some(((if let Some(__l) = U { Some(__l - 1) } else { None })) == nonce);
-                        }
-                        if (conditional == Some(true)) {
+                            previous_first == nonce
+                        };
+                        if conditional {
                             self.handle_order_book_message(client.clone(), message.clone(), Value::from(&orderbook));
                             let mut newNonce: i64 = self.safe_integer_k(Value::from(&orderbook), "nonce", &[Value::Int(0)]).as_i64().unwrap_or(0);
                             if (nonce.is_some() && nonce < Some(newNonce)) {
