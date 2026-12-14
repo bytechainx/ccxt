@@ -223,7 +223,7 @@ rust-verify:
       test -f "$baseline" && test ! -L "$baseline" || exit 1
       sha256sum -c <<EOF || exit 1
       9f011dc984ad164d821db7d2f306a9e70561217a55775be1aa66161222857a91  $report_script
-      89e173dbe5ed2ac7d53b664928ad718a7626acfc04d96604c64b757777c704d5  $baseline
+      b3b446857b0b2496619f8a2ba103b0a88afca4b2a55e94f7ee1f8a85f2f06494  $baseline
       EOF
       report_enabled=true
       (

@@ -5,17 +5,40 @@
 //! The typed layer takes a [`Params`] here rather than a raw [`Value`], so a
 //! caller only ever handles Rust primitives:
 //!
-//! ```ignore
+//! ```
+//! # use ccxt_common::{Params, Result};
+//! # use serde_json::json;
+//! # struct Ex;
+//! # impl Ex {
+//! #     async fn create_order(
+//! #         &self, _symbol: &str, _order_type: &str, _side: &str,
+//! #         _amount: f64, _price: Option<f64>, params: Params,
+//! #     ) -> Result<Params> {
+//! #         Ok(params)
+//! #     }
+//! # }
+//! # let ex = Ex;
+//! # futures::executor::block_on(async {
 //! // nothing extra
+//! # let empty =
 //! ex.create_order("BTC/USDT", "limit", "buy", 0.01, Some(50_000.0), Params::none()).await?;
+//! # assert!(empty.is_empty());
+//! # assert!(empty.into_value().to_json().is_null());
 //!
 //! // a couple of venue-specific knobs
-//! ex.create_order("BTC/USDT", "limit", "buy", 0.01, Some(50_000.0),
+//! # let custom =
+//! ex.create_order(
+//!     "BTC/USDT", "limit", "buy", 0.01, Some(50_000.0),
 //!     Params::new()
 //!         .with_str("timeInForce", "GTC")
 //!         .with_bool("postOnly", true)
 //!         .with_float("stopPrice", 49_000.0),
 //! ).await?;
+//! # assert_eq!(custom.into_value().to_json(), json!({
+//! #     "timeInForce": "GTC", "postOnly": true, "stopPrice": 49_000.0,
+//! # }));
+//! # Ok::<(), ccxt_common::ExchangeError>(())
+//! # }).unwrap();
 //! ```
 //!
 //! Values keep insertion order, matching the JS object ordering the transpiled
@@ -56,7 +79,8 @@ impl Params {
 
     /// Set a string parameter.
     pub fn with_str(mut self, key: &str, value: &str) -> Self {
-        self.entries.insert(key.to_string(), Value::Str(value.to_string().into()));
+        self.entries
+            .insert(key.to_string(), Value::Str(value.to_string().into()));
         self
     }
 
@@ -80,8 +104,12 @@ impl Params {
 
     /// Set a list-of-strings parameter (e.g. a batch of client order ids).
     pub fn with_strs(mut self, key: &str, values: &[&str]) -> Self {
-        let list: Vec<Value> = values.iter().map(|s| Value::Str((*s).to_string().into())).collect();
-        self.entries.insert(key.to_string(), Value::Arr(std::sync::Arc::new(list)));
+        let list: Vec<Value> = values
+            .iter()
+            .map(|s| Value::Str((*s).to_string().into()))
+            .collect();
+        self.entries
+            .insert(key.to_string(), Value::Arr(std::sync::Arc::new(list)));
         self
     }
 
@@ -89,7 +117,11 @@ impl Params {
     /// wants a structured object. Invalid JSON is stored as a plain string.
     pub fn with_json(mut self, key: &str, json: &str) -> Self {
         let parsed = crate::runtime::json_parse(&Value::Str(json.to_string().into()));
-        let v = if matches!(parsed, Value::Null) { Value::Str(json.to_string().into()) } else { parsed };
+        let v = if matches!(parsed, Value::Null) {
+            Value::Str(json.to_string().into())
+        } else {
+            parsed
+        };
         self.entries.insert(key.to_string(), v);
         self
     }
@@ -104,7 +136,8 @@ impl Params {
         };
         deep_merge(&mut base, value.into_entries());
         // `insert` on an existing key keeps its original position.
-        self.entries.insert(key.to_string(), Value::Dict(std::sync::Arc::new(base)));
+        self.entries
+            .insert(key.to_string(), Value::Dict(std::sync::Arc::new(base)));
         self
     }
 
@@ -188,7 +221,10 @@ mod tests {
             .with_float("stopPrice", 49_000.0)
             .with_int("recvWindow", 5_000)
             .into_value();
-        let map = match &v { Value::Dict(m) => m, _ => panic!("expected a map") };
+        let map = match &v {
+            Value::Dict(m) => m,
+            _ => panic!("expected a map"),
+        };
         let keys: Vec<&str> = map.keys().map(|k| k.as_str()).collect();
         assert_eq!(keys, ["timeInForce", "postOnly", "stopPrice", "recvWindow"]);
         assert_eq!(map["postOnly"], Value::Bool(true));
@@ -217,7 +253,17 @@ mod tests {
 
 /// Constructor configuration for an exchange, without exposing [`Value`].
 ///
-/// ```ignore
+/// ```
+/// # use ccxt_common::Config;
+/// # use serde_json::json;
+/// # struct Binance;
+/// # impl Binance {
+/// #     fn with_config(config: Config) -> Config {
+/// #         config
+/// #     }
+/// # }
+/// # let key = String::from("example-key");
+/// # let secret = String::from("example-secret");
 /// let ex = Binance::with_config(
 ///     Config::new()
 ///         .api_key(&key)
@@ -225,6 +271,11 @@ mod tests {
 ///         .sandbox(true)
 ///         .option_strs("fetchMarkets.types", &["spot"]),
 /// );
+/// # assert_eq!(ex.into_value().to_json(), json!({
+/// #     "apiKey": key,
+/// #     "secret": secret,
+/// #     "options": { "sandbox": true, "fetchMarkets.types": ["spot"] },
+/// # }));
 /// ```
 ///
 /// `options` nests exactly the way it does in every other ccxt binding. What
@@ -236,8 +287,14 @@ mod tests {
 ///
 /// is built with [`Config::option`] and a nested [`Params`]:
 ///
-/// ```ignore
-/// Config::new().option("fetchMarkets", Params::new().with_strs("types", &["spot"]))
+/// ```
+/// # use ccxt_common::{Config, Params};
+/// # use serde_json::json;
+/// # let config =
+/// Config::new().option("fetchMarkets", Params::new().with_strs("types", &["spot"]));
+/// # assert_eq!(config.into_value().to_json(), json!({
+/// #     "options": { "fetchMarkets": { "types": ["spot"] } },
+/// # }));
 /// ```
 ///
 /// Use [`Config::option_str`] and friends for a flat key
@@ -259,28 +316,53 @@ impl Config {
         Self::default()
     }
 
-    pub fn api_key(self, v: &str) -> Self { self.set_str("apiKey", v) }
-    pub fn secret(self, v: &str) -> Self { self.set_str("secret", v) }
-    pub fn password(self, v: &str) -> Self { self.set_str("password", v) }
-    pub fn uid(self, v: &str) -> Self { self.set_str("uid", v) }
-    pub fn wallet_address(self, v: &str) -> Self { self.set_str("walletAddress", v) }
-    pub fn private_key(self, v: &str) -> Self { self.set_str("privateKey", v) }
-    pub fn token(self, v: &str) -> Self { self.set_str("token", v) }
+    pub fn api_key(self, v: &str) -> Self {
+        self.set_str("apiKey", v)
+    }
+    pub fn secret(self, v: &str) -> Self {
+        self.set_str("secret", v)
+    }
+    pub fn password(self, v: &str) -> Self {
+        self.set_str("password", v)
+    }
+    pub fn uid(self, v: &str) -> Self {
+        self.set_str("uid", v)
+    }
+    pub fn wallet_address(self, v: &str) -> Self {
+        self.set_str("walletAddress", v)
+    }
+    pub fn private_key(self, v: &str) -> Self {
+        self.set_str("privateKey", v)
+    }
+    pub fn token(self, v: &str) -> Self {
+        self.set_str("token", v)
+    }
 
     /// Route to the venue's testnet / demo endpoints.
-    pub fn sandbox(self, on: bool) -> Self { self.option_bool("sandbox", on) }
+    pub fn sandbox(self, on: bool) -> Self {
+        self.option_bool("sandbox", on)
+    }
     /// Client-side rate limiting (on by default in ccxt).
-    pub fn enable_rate_limit(self, on: bool) -> Self { self.set_bool("enableRateLimit", on) }
+    pub fn enable_rate_limit(self, on: bool) -> Self {
+        self.set_bool("enableRateLimit", on)
+    }
     /// Milliseconds per rate-limit token.
-    pub fn rate_limit_ms(self, ms: i64) -> Self { self.set_int("rateLimit", ms) }
+    pub fn rate_limit_ms(self, ms: i64) -> Self {
+        self.set_int("rateLimit", ms)
+    }
     /// Request timeout in milliseconds.
-    pub fn timeout_ms(self, ms: i64) -> Self { self.set_int("timeout", ms) }
+    pub fn timeout_ms(self, ms: i64) -> Self {
+        self.set_int("timeout", ms)
+    }
     /// Log every request and response.
-    pub fn verbose(self, on: bool) -> Self { self.set_bool("verbose", on) }
+    pub fn verbose(self, on: bool) -> Self {
+        self.set_bool("verbose", on)
+    }
 
     /// Set an arbitrary top-level property.
     pub fn set_str(mut self, key: &str, v: &str) -> Self {
-        self.top.insert(key.to_string(), Value::Str(v.to_string().into()));
+        self.top
+            .insert(key.to_string(), Value::Str(v.to_string().into()));
         self
     }
     pub fn set_int(mut self, key: &str, v: i64) -> Self {
@@ -317,7 +399,8 @@ impl Config {
             _ => IndexMap::new(),
         };
         deep_merge(&mut base, value.into_entries());
-        self.options.insert(key.to_string(), Value::Dict(std::sync::Arc::new(base)));
+        self.options
+            .insert(key.to_string(), Value::Dict(std::sync::Arc::new(base)));
         self
     }
 
@@ -335,7 +418,10 @@ impl Config {
         self.option_value(key, Value::Bool(v))
     }
     pub fn option_strs(self, key: &str, values: &[&str]) -> Self {
-        let list: Vec<Value> = values.iter().map(|s| Value::Str((*s).to_string().into())).collect();
+        let list: Vec<Value> = values
+            .iter()
+            .map(|s| Value::Str((*s).to_string().into()))
+            .collect();
         self.option_value(key, Value::Arr(std::sync::Arc::new(list)))
     }
 
@@ -352,14 +438,23 @@ impl Config {
             let merged = match top.shift_remove("options") {
                 Some(Value::Dict(existing)) => {
                     let mut m = (*existing).clone();
-                    for (k, v) in self.options { m.insert(k, v); }
+                    for (k, v) in self.options {
+                        m.insert(k, v);
+                    }
                     m
                 }
                 _ => self.options,
             };
-            top.insert("options".to_string(), Value::Dict(std::sync::Arc::new(merged)));
+            top.insert(
+                "options".to_string(),
+                Value::Dict(std::sync::Arc::new(merged)),
+            );
         }
-        if top.is_empty() { Value::Null } else { Value::Dict(std::sync::Arc::new(top)) }
+        if top.is_empty() {
+            Value::Null
+        } else {
+            Value::Dict(std::sync::Arc::new(top))
+        }
     }
 
     /// `Some(value)` for the generated `new(Option<Value>)` constructors.
@@ -388,11 +483,15 @@ fn deep_merge(into: &mut IndexMap<String, Value>, from: IndexMap<String, Value>)
 }
 
 impl From<Config> for Value {
-    fn from(c: Config) -> Value { c.into_value() }
+    fn from(c: Config) -> Value {
+        c.into_value()
+    }
 }
 
 impl From<Config> for Option<Value> {
-    fn from(c: Config) -> Option<Value> { c.into_option() }
+    fn from(c: Config) -> Option<Value> {
+        c.into_option()
+    }
 }
 
 #[cfg(test)]
@@ -400,7 +499,10 @@ mod config_tests {
     use super::*;
 
     fn dict(v: &Value) -> IndexMap<String, Value> {
-        match v { Value::Dict(d) => (**d).clone(), other => panic!("expected a dict, got {other:?}") }
+        match v {
+            Value::Dict(d) => (**d).clone(),
+            other => panic!("expected a dict, got {other:?}"),
+        }
     }
 
     #[test]
@@ -414,7 +516,10 @@ mod config_tests {
     fn options_nest_like_the_other_bindings() {
         let v = Config::new()
             .api_key("k")
-            .option("fetchMarkets", Params::new().with_strs("types", &["spot", "linear"]))
+            .option(
+                "fetchMarkets",
+                Params::new().with_strs("types", &["spot", "linear"]),
+            )
             .option_str("defaultType", "spot")
             .sandbox(true)
             .into_value();
@@ -425,20 +530,31 @@ mod config_tests {
         assert_eq!(options["sandbox"], Value::Bool(true));
         // The nested object, exactly as the other bindings send it.
         let fetch_markets = dict(&options["fetchMarkets"]);
-        let types = match &fetch_markets["types"] { Value::Arr(a) => a.clone(), _ => panic!("types") };
-        assert_eq!(&types[..], &[Value::Str("spot".into()), Value::Str("linear".into())]);
+        let types = match &fetch_markets["types"] {
+            Value::Arr(a) => a.clone(),
+            _ => panic!("types"),
+        };
+        assert_eq!(
+            &types[..],
+            &[Value::Str("spot".into()), Value::Str("linear".into())]
+        );
     }
 
     #[test]
     fn options_block_can_be_handed_over_wholesale() {
         let v = Config::new()
-            .options(Params::new()
-                .with_params("fetchMarkets", Params::new().with_strs("types", &["swap"]))
-                .with_str("defaultType", "swap"))
+            .options(
+                Params::new()
+                    .with_params("fetchMarkets", Params::new().with_strs("types", &["swap"]))
+                    .with_str("defaultType", "swap"),
+            )
             .into_value();
         let options = dict(&dict(&v)["options"]);
         assert_eq!(options["defaultType"], Value::Str("swap".into()));
-        let types = match &dict(&options["fetchMarkets"])["types"] { Value::Arr(a) => a.clone(), _ => panic!("types") };
+        let types = match &dict(&options["fetchMarkets"])["types"] {
+            Value::Arr(a) => a.clone(),
+            _ => panic!("types"),
+        };
         assert_eq!(&types[..], &[Value::Str("swap".into())]);
     }
 
@@ -446,10 +562,13 @@ mod config_tests {
     #[test]
     fn many_entries_at_one_level() {
         let v = Config::new()
-            .option("fetchMarkets", Params::new()
-                .with_strs("types", &["spot", "swap"])
-                .with_bool("skipDelisted", true)
-                .with_int("limit", 500))
+            .option(
+                "fetchMarkets",
+                Params::new()
+                    .with_strs("types", &["spot", "swap"])
+                    .with_bool("skipDelisted", true)
+                    .with_int("limit", 500),
+            )
             .into_value();
         let fm = dict(&dict(&dict(&v)["options"])["fetchMarkets"]);
         assert_eq!(fm.len(), 3);
@@ -462,7 +581,10 @@ mod config_tests {
     fn repeated_option_calls_merge() {
         let v = Config::new()
             .option("fetchMarkets", Params::new().with_strs("types", &["spot"]))
-            .option("fetchMarkets", Params::new().with_bool("skipDelisted", true))
+            .option(
+                "fetchMarkets",
+                Params::new().with_bool("skipDelisted", true),
+            )
             .into_value();
         let fm = dict(&dict(&dict(&v)["options"])["fetchMarkets"]);
         assert_eq!(fm.len(), 2, "second call must not clobber the first");
@@ -479,7 +601,11 @@ mod config_tests {
             .option_int("recvWindow", 5_000)
             .into_value();
         let options = dict(&dict(&v)["options"]);
-        assert_eq!(options["sandbox"], Value::Bool(true), "sandbox must survive options()");
+        assert_eq!(
+            options["sandbox"],
+            Value::Bool(true),
+            "sandbox must survive options()"
+        );
         assert_eq!(options["defaultType"], Value::Str("swap".into()));
         assert_eq!(options["recvWindow"], Value::Int(5_000));
     }
