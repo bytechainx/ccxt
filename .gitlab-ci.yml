@@ -1,7 +1,7 @@
 # GitLab CI — xhyperium/ccxt（DDR-048 / DDR-045）
 include:
   - project: "xhyperium/workspace"
-    ref: "246d30751d71da72303db1661a86a96b62179bb4"
+    ref: "8a00e962f06b05bbdbf2277aa6e868ab6da8475b"
     file:
       - "/.gitlab/ci/templates/governance.yml"
 
