@@ -1,5 +1,5 @@
 // [INPUT]: 依赖 Rust 原生测试选择器、Git 与 GitLab CI 配置
-// [OUTPUT]: 校验触发范围及原生测试、Clippy 的 CI 命令
+// [OUTPUT]: 校验触发范围、Selector 归档及原生测试、Clippy 的 CI 命令
 // [POS]: build/tests 中的 Rust 原生 CI 回归测试
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
@@ -50,7 +50,20 @@ const job = name => pipeline.match(new RegExp(`^${name}:\\s*\\n((?:[ \\t].*\\n|\
 test('selector jobs validate the read-only archive independently of checkout permissions', () => {
     const selectorsJob = job('ci-selectors-and-guards');
     assert.ok(selectorsJob, 'ci-selectors-and-guards job must exist');
+    assert.match(selectorsJob, /^    GIT_CHECKOUT: "false"$/m);
     assert.match(selectorsJob, /git ls-tree -r --name-only "\$CI_COMMIT_SHA" -- \.github\/workflows/);
+    const archive = selectorsJob.replace(/[ \t]*\\\n[ \t]*/g, ' ')
+        .match(/^      git archive "\$CI_COMMIT_SHA" -- (.+) \| tar -x -C "\$WORK_TMP\/repo"$/m);
+    assert.ok(archive, 'selector archive must use the commit SHA and explicit paths');
+    assert.deepEqual(archive[1].split(/\s+/), [
+        '.gitlab-ci.yml',
+        '.git-templates/hooks/pre-push',
+        'build',
+        'package.json',
+        'rust/Cargo.toml',
+        "'rust/*/Cargo.toml'",
+        'rust/ccxt-base/src/exchanges/mod.rs',
+    ]);
     assert.match(selectorsJob, /git archive "\$CI_COMMIT_SHA"[\s\S]*chmod -R a-w "\$WORK_TMP\/repo"[\s\S]*as_selector find \./);
     assert.match(selectorsJob, /node --test build\/tests\/test\.pre-push\.mjs build\/tests\/test\.rust-native-tests\.mjs build\/tests\/test\.ccxt-ci-coverage-report\.mjs/);
     assert.match(selectorsJob, /node --test build\/tests\/test\.rust-feature-guard\.mjs build\/tests\/test\.rust-ci-scope\.mjs/);

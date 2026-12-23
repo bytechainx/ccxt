@@ -35,6 +35,7 @@ ci-selectors-and-guards:
     GIT_STRATEGY: clone
     GIT_DEPTH: "2"
     GIT_FETCH_EXTRA_FLAGS: --no-tags
+    GIT_CHECKOUT: "false"
   rules:
     - if: '$GIT_GOV_MIRROR_SYNC == "true"'
       when: never
@@ -52,7 +53,10 @@ ci-selectors-and-guards:
       mkdir "$WORK_TMP/repo"
       workflows="$(git ls-tree -r --name-only "$CI_COMMIT_SHA" -- .github/workflows)"
       test -z "$workflows"
-      git archive "$CI_COMMIT_SHA" | tar -x -C "$WORK_TMP/repo"
+      git archive "$CI_COMMIT_SHA" -- \
+        .gitlab-ci.yml .git-templates/hooks/pre-push build package.json \
+        rust/Cargo.toml 'rust/*/Cargo.toml' rust/ccxt-base/src/exchanges/mod.rs \
+        | tar -x -C "$WORK_TMP/repo"
       chmod -R a-w "$WORK_TMP/repo"
       as_selector() {
         setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs --bounding-set=-all -- \
